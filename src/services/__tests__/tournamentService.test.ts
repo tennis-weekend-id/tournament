@@ -4,11 +4,15 @@ import type { LiveMatchDoc, Tournament } from '../../types/tournament';
 const firestoreMocks = vi.hoisted(() => ({
   collection: vi.fn((_db, ...path: string[]) => ({ type: 'collection', path })),
   collectionGroup: vi.fn((_db, id: string) => ({ type: 'collectionGroup', id })),
+  doc: vi.fn((_db, ...path: string[]) => ({ type: 'doc', path })),
   query: vi.fn((target, ...constraints: unknown[]) => ({ target, constraints })),
   where: vi.fn((field: string, op: string, value: unknown) => ({ type: 'where', field, op, value })),
   orderBy: vi.fn((field: string, dir: string) => ({ type: 'orderBy', field, dir })),
   limit: vi.fn((count: number) => ({ type: 'limit', count })),
+  getDoc: vi.fn(),
   getDocs: vi.fn(),
+  updateDoc: vi.fn(),
+  deleteField: vi.fn(() => ({ type: 'deleteField' })),
   onSnapshot: vi.fn(),
 }));
 
@@ -18,11 +22,15 @@ vi.mock('firebase/firestore', async () => {
     ...actual,
     collection: firestoreMocks.collection,
     collectionGroup: firestoreMocks.collectionGroup,
+    doc: firestoreMocks.doc,
     query: firestoreMocks.query,
     where: firestoreMocks.where,
     orderBy: firestoreMocks.orderBy,
     limit: firestoreMocks.limit,
+    getDoc: firestoreMocks.getDoc,
     getDocs: firestoreMocks.getDocs,
+    updateDoc: firestoreMocks.updateDoc,
+    deleteField: firestoreMocks.deleteField,
     onSnapshot: firestoreMocks.onSnapshot,
   };
 });
@@ -31,7 +39,12 @@ vi.mock('../../lib/firebase', () => ({
   requireDb: () => ({ mockedDb: true }),
 }));
 
-import { listPublicTournaments, subscribeLiveMatches } from '../tournamentService';
+import {
+  listPublicTournaments,
+  subscribeLiveMatches,
+  updateCategoryConfig,
+  updateTournament,
+} from '../tournamentService';
 
 describe('tournamentService index-free public queries', () => {
   beforeEach(() => {
@@ -131,5 +144,123 @@ describe('tournamentService index-free public queries', () => {
     expect(firestoreMocks.where).toHaveBeenCalledWith('visibility', '==', 'public');
     expect(firestoreMocks.orderBy).not.toHaveBeenCalled();
     expect(items.map((t) => t.id)).toEqual(['newer', 'older']);
+  });
+});
+
+describe('tournament and category editing service', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    firestoreMocks.updateDoc.mockResolvedValue(undefined);
+  });
+
+  it('updates tournament fields and deletes cleared optional city/description', async () => {
+    await updateTournament('t1', {
+      title: 'Summer Open',
+      venue: 'Center Court',
+      city: undefined,
+      description: undefined,
+      startDate: '2026-06-01',
+      endDate: '2026-06-02',
+    });
+
+    expect(firestoreMocks.doc).toHaveBeenCalledWith({ mockedDb: true }, 'tournaments', 't1');
+    expect(firestoreMocks.updateDoc).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1'] },
+      expect.objectContaining({
+        title: 'Summer Open',
+        venue: 'Center Court',
+        city: { type: 'deleteField' },
+        description: { type: 'deleteField' },
+        startDate: '2026-06-01',
+        endDate: '2026-06-02',
+        updatedAt: expect.any(Number),
+      })
+    );
+  });
+
+  it('updates category config, strips undefined maxEntries, and syncs summary', async () => {
+    const existingTournament: Tournament = {
+      id: 't1',
+      title: 'Open',
+      sport: 'tennis',
+      venue: 'Club',
+      startDate: '2026-05-01',
+      endDate: '2026-05-02',
+      status: 'registration',
+      visibility: 'public',
+      courts: ['Court 1'],
+      ownerId: 'u1',
+      organizerIds: ['u1'],
+      categorySummaries: [
+        {
+          id: 'c1',
+          name: "Men's Singles",
+          division: 'mens_singles',
+          format: 'pool_knockout',
+          scoringMode: 'point',
+          status: 'registration',
+          entryCount: 4,
+        },
+      ],
+      liveMatchCount: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    firestoreMocks.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => existingTournament,
+    });
+
+    await updateCategoryConfig(
+      't1',
+      'c1',
+      '  Open Singles A  ',
+      {
+        format: 'knockout',
+        division: 'open_singles',
+        rules: {
+          scoringMode: 'game',
+          setsToWin: 1,
+          gamesPerSet: 6,
+          tiebreakAt: 6,
+          noAd: false,
+          superTiebreakFinalSet: false,
+        },
+        poolCount: 0,
+        advancePerPool: 0,
+        thirdPlaceMatch: false,
+        maxEntries: undefined,
+      },
+      'pool'
+    );
+
+    expect(firestoreMocks.updateDoc).toHaveBeenNthCalledWith(
+      1,
+      { type: 'doc', path: ['tournaments', 't1', 'categories', 'c1'] },
+      expect.objectContaining({
+        name: 'Open Singles A',
+        status: 'pool',
+        config: expect.not.objectContaining({ maxEntries: undefined }),
+      })
+    );
+
+    expect(firestoreMocks.updateDoc).toHaveBeenNthCalledWith(
+      2,
+      { type: 'doc', path: ['tournaments', 't1'] },
+      expect.objectContaining({
+        categorySummaries: [
+          expect.objectContaining({
+            id: 'c1',
+            name: 'Open Singles A',
+            division: 'open_singles',
+            format: 'knockout',
+            scoringMode: 'game',
+            status: 'pool',
+            entryCount: 4,
+          }),
+        ],
+      })
+    );
   });
 });

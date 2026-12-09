@@ -283,12 +283,18 @@ export function TournamentDetailPage() {
           <span className="inline-flex items-center gap-1">
             <MapPin className="h-3.5 w-3.5" />
             {tournament.venue}
+            {tournament.city ? `, ${tournament.city}` : ''}
           </span>
           <span className="inline-flex items-center gap-1">
             <Calendar className="h-3.5 w-3.5" />
             {tournament.startDate} – {tournament.endDate}
           </span>
         </div>
+        {tournament.description && (
+          <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+            {tournament.description}
+          </p>
+        )}
       </div>
 
       {/* Category Selector Pills */}

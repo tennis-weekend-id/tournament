@@ -128,3 +128,15 @@ export const TENNIS_RULE_PRESETS: Array<{
     },
   },
 ];
+
+export function findMatchingRulePresetId(rules: TennisRulesConfig): string | null {
+  const matched = TENNIS_RULE_PRESETS.find(
+    (p) =>
+      p.rules.setsToWin === rules.setsToWin &&
+      p.rules.gamesPerSet === rules.gamesPerSet &&
+      p.rules.tiebreakAt === rules.tiebreakAt &&
+      p.rules.noAd === rules.noAd &&
+      p.rules.superTiebreakFinalSet === rules.superTiebreakFinalSet
+  );
+  return matched?.id ?? null;
+}

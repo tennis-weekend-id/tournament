@@ -255,8 +255,18 @@ export async function updateTournament(
   >
 ): Promise<void> {
   const db = requireDb();
+  const payload: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) {
+      if (k === 'city' || k === 'description') {
+        payload[k] = deleteField();
+      }
+    } else {
+      payload[k] = v;
+    }
+  }
   await updateDoc(doc(db, 'tournaments', tournamentId), {
-    ...stripUndefined(patch as Record<string, unknown>),
+    ...payload,
     updatedAt: Date.now(),
   });
 }
@@ -329,21 +339,34 @@ export async function updateCategoryConfig(
   tournamentId: string,
   categoryId: string,
   name: string,
-  config: CategoryConfig
+  config: CategoryConfig,
+  status?: CategoryStageStatus
 ): Promise<void> {
   const db = requireDb();
   const now = Date.now();
-  await updateDoc(doc(db, 'tournaments', tournamentId, 'categories', categoryId), {
-    name: name.trim(),
-    config,
+  const trimmedName = name.trim();
+  const cleanConfig = stripUndefined(
+    config as unknown as Record<string, unknown>
+  ) as unknown as CategoryConfig;
+  const catPatch: UpdateData<DocumentData> = {
+    name: trimmedName,
+    config: cleanConfig,
     updatedAt: now,
-  });
+  };
+  if (status) {
+    catPatch.status = status;
+  }
+  await updateDoc(
+    doc(db, 'tournaments', tournamentId, 'categories', categoryId),
+    catPatch
+  );
   await syncCategorySummary(tournamentId, categoryId, (s) => ({
     ...s,
-    name: name.trim(),
-    division: config.division,
-    format: config.format,
-    scoringMode: config.rules.scoringMode,
+    name: trimmedName,
+    division: cleanConfig.division,
+    format: cleanConfig.format,
+    scoringMode: cleanConfig.rules.scoringMode,
+    ...(status ? { status } : {}),
   }));
 }
 

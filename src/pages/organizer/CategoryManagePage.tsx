@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Check,
+  Pencil,
   Play,
   Shuffle,
   Trash2,
@@ -13,6 +14,10 @@ import {
 import { BracketView } from '../../components/common/BracketView';
 import { PoolTable } from '../../components/common/PoolTable';
 import { MatchStatusPill } from '../../components/common/StatusPill';
+import {
+  CategoryForm,
+  type CategoryFormValues,
+} from '../../components/organizer/CategoryForm';
 import { isDoublesDivision } from '../../lib/sports/sportRegistry';
 import {
   generateDirectKnockoutBracket,
@@ -36,6 +41,7 @@ import {
   rejectRegistration,
   removeCategoryEntry,
   startLiveMatch,
+  updateCategoryConfig,
 } from '../../services/tournamentService';
 import type {
   CategoryDoc,
@@ -78,6 +84,7 @@ export function CategoryManagePage() {
   );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [editingCategory, setEditingCategory] = useState(false);
 
   const loadAll = async () => {
     if (!tournamentId || !categoryId) return;
@@ -309,6 +316,37 @@ export function CategoryManagePage() {
     }
   };
 
+  const handleSaveCategoryEdit = async (values: CategoryFormValues) => {
+    if (!tournament || !category) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const nextStatus = values.status ?? category.status;
+      await updateCategoryConfig(
+        tournament.id,
+        category.id,
+        values.name,
+        values.config,
+        nextStatus
+      );
+      setCategory({
+        ...category,
+        name: values.name,
+        config: values.config,
+        status: nextStatus,
+      });
+      if (values.config.poolCount > 0) {
+        setPoolCountEdit(values.config.poolCount);
+      }
+      setEditingCategory(false);
+      setNotice('Category settings updated.');
+    } catch (err) {
+      setNotice((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (loading || !tournament || !category) {
     return <div className="h-40 animate-pulse rounded-2xl bg-white dark:bg-slate-900" />;
   }
@@ -317,17 +355,51 @@ export function CategoryManagePage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <Link
           to={`/host/tournament/${tournament.id}`}
           className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> {tournament.title}
         </Link>
-        <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-800 dark:bg-orange-950/70 dark:text-orange-300">
-          {category.name}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-800 dark:bg-orange-950/70 dark:text-orange-300">
+            {category.name}
+          </span>
+          <button
+            type="button"
+            onClick={() => setEditingCategory((v) => !v)}
+            aria-label="Edit category settings"
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            {editingCategory ? (
+              <>
+                <X className="h-3.5 w-3.5" /> Close
+              </>
+            ) : (
+              <>
+                <Pencil className="h-3.5 w-3.5" /> Edit
+              </>
+            )}
+          </button>
+        </div>
       </div>
+
+      {editingCategory && (
+        <CategoryForm
+          key={category.id}
+          mode="edit"
+          initialName={category.name}
+          initialConfig={category.config}
+          initialStatus={category.status}
+          hasExistingDraw={
+            Object.keys(category.matches).length > 0 || category.pools.length > 0
+          }
+          busy={busy}
+          onCancel={() => setEditingCategory(false)}
+          onSubmit={handleSaveCategoryEdit}
+        />
+      )}
 
       {/* Tabs */}
       <div className="flex rounded-2xl bg-slate-200/70 p-1 dark:bg-slate-800">

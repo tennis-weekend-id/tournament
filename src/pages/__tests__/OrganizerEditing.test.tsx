@@ -1,0 +1,235 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { CategoryDoc, Tournament } from '../../types/tournament';
+
+const serviceMocks = vi.hoisted(() => ({
+  getTournament: vi.fn(),
+  getCategoryDoc: vi.fn(),
+  listRegistrations: vi.fn(),
+  updateTournament: vi.fn(),
+  updateCategoryConfig: vi.fn(),
+  createCategory: vi.fn(),
+  deleteTournament: vi.fn(),
+  findUserByEmail: vi.fn(),
+}));
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({
+    firebaseUser: { uid: 'u1' },
+    isAdmin: false,
+    isOrganizer: true,
+  }),
+}));
+
+vi.mock('../../services/tournamentService', () => ({
+  getTournament: serviceMocks.getTournament,
+  getCategoryDoc: serviceMocks.getCategoryDoc,
+  listRegistrations: serviceMocks.listRegistrations,
+  updateTournament: serviceMocks.updateTournament,
+  updateCategoryConfig: serviceMocks.updateCategoryConfig,
+  createCategory: serviceMocks.createCategory,
+  deleteTournament: serviceMocks.deleteTournament,
+  findUserByEmail: serviceMocks.findUserByEmail,
+  addOrUpdateCategoryEntry: vi.fn(),
+  appendKnockoutMatches: vi.fn(),
+  approveRegistrationToCategory: vi.fn(),
+  commitCategoryDraw: vi.fn(),
+  rejectRegistration: vi.fn(),
+  removeCategoryEntry: vi.fn(),
+  startLiveMatch: vi.fn(),
+}));
+
+import { OrganizerTournamentPage } from '../organizer/OrganizerTournamentPage';
+import { CategoryManagePage } from '../organizer/CategoryManagePage';
+
+const sampleTournament: Tournament = {
+  id: 't1',
+  title: 'Spring Classic',
+  sport: 'tennis',
+  venue: 'Metro Club',
+  city: 'Jakarta',
+  description: 'Weekend event',
+  startDate: '2026-04-10',
+  endDate: '2026-04-12',
+  status: 'registration',
+  visibility: 'public',
+  ownerId: 'u1',
+  organizerIds: ['u1'],
+  courts: ['Court 1', 'Court 2'],
+  categorySummaries: [
+    {
+      id: 'c1',
+      name: "Men's Singles",
+      division: 'mens_singles',
+      format: 'pool_knockout',
+      scoringMode: 'point',
+      status: 'registration',
+      entryCount: 2,
+    },
+  ],
+  liveMatchCount: 0,
+  createdAt: 1000,
+  updatedAt: 1000,
+};
+
+const sampleCategory: CategoryDoc = {
+  id: 'c1',
+  tournamentId: 't1',
+  name: "Men's Singles",
+  status: 'registration',
+  config: {
+    format: 'pool_knockout',
+    division: 'mens_singles',
+    rules: {
+      scoringMode: 'point',
+      setsToWin: 1,
+      gamesPerSet: 8,
+      tiebreakAt: 7,
+      noAd: false,
+      superTiebreakFinalSet: false,
+    },
+    poolCount: 2,
+    advancePerPool: 2,
+    thirdPlaceMatch: true,
+  },
+  entries: {},
+  pools: [],
+  matches: {},
+  updatedAt: 1000,
+};
+
+describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    serviceMocks.getTournament.mockResolvedValue(sampleTournament);
+    serviceMocks.getCategoryDoc.mockResolvedValue(sampleCategory);
+    serviceMocks.listRegistrations.mockResolvedValue([]);
+    serviceMocks.updateTournament.mockResolvedValue(undefined);
+    serviceMocks.updateCategoryConfig.mockResolvedValue(undefined);
+  });
+
+  it('allows editing tournament details and saving changes', async () => {
+    render(
+      <MemoryRouter initialEntries={['/host/tournament/t1']}>
+        <Routes>
+          <Route
+            path="/host/tournament/:tournamentId"
+            element={<OrganizerTournamentPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Spring Classic')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit tournament details' }));
+
+    const titleInput = screen.getByDisplayValue('Spring Classic');
+    const venueInput = screen.getByDisplayValue('Metro Club');
+    const cityInput = screen.getByDisplayValue('Jakarta');
+
+    fireEvent.change(titleInput, { target: { value: 'Autumn Classic' } });
+    fireEvent.change(venueInput, { target: { value: 'Grand Arena' } });
+    fireEvent.change(cityInput, { target: { value: 'Bandung' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => {
+      expect(serviceMocks.updateTournament).toHaveBeenCalledWith(
+        't1',
+        expect.objectContaining({
+          title: 'Autumn Classic',
+          venue: 'Grand Arena',
+          city: 'Bandung',
+        })
+      );
+    });
+
+    expect(await screen.findByText('Autumn Classic')).toBeTruthy();
+    expect(screen.getByText(/Grand Arena, Bandung/)).toBeTruthy();
+  });
+
+  it('allows editing a created category from OrganizerTournamentPage', async () => {
+    render(
+      <MemoryRouter initialEntries={['/host/tournament/t1']}>
+        <Routes>
+          <Route
+            path="/host/tournament/:tournamentId"
+            element={<OrganizerTournamentPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Men's Singles")).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: "Edit category Men's Singles" })
+    );
+
+    const catNameInput = await screen.findByLabelText('Category Name');
+    fireEvent.change(catNameInput, { target: { value: 'Pro Men Singles' } });
+    fireEvent.change(screen.getByLabelText('Match Scoring'), {
+      target: { value: 'game' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Category' }));
+
+    await waitFor(() => {
+      expect(serviceMocks.updateCategoryConfig).toHaveBeenCalledWith(
+        't1',
+        'c1',
+        'Pro Men Singles',
+        expect.objectContaining({
+          rules: expect.objectContaining({ scoringMode: 'game' }),
+        }),
+        'registration'
+      );
+    });
+
+    expect(await screen.findByText('Pro Men Singles')).toBeTruthy();
+    expect(screen.getByText('Game-by-Game')).toBeTruthy();
+  });
+
+  it('allows editing category settings directly inside CategoryManagePage', async () => {
+    render(
+      <MemoryRouter initialEntries={['/host/tournament/t1/category/c1']}>
+        <Routes>
+          <Route
+            path="/host/tournament/:tournamentId/category/:categoryId"
+            element={<CategoryManagePage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Men's Singles")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit category settings' }));
+
+    const catNameInput = screen.getByLabelText('Category Name');
+    fireEvent.change(catNameInput, { target: { value: 'Open Singles Elite' } });
+    fireEvent.change(screen.getByLabelText('Draw Format'), {
+      target: { value: 'knockout' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Category' }));
+
+    await waitFor(() => {
+      expect(serviceMocks.updateCategoryConfig).toHaveBeenCalledWith(
+        't1',
+        'c1',
+        'Open Singles Elite',
+        expect.objectContaining({
+          format: 'knockout',
+          poolCount: 0,
+          advancePerPool: 0,
+        }),
+        'registration'
+      );
+    });
+
+    expect(await screen.findByText('Open Singles Elite')).toBeTruthy();
+  });
+});

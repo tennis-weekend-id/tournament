@@ -1,24 +1,32 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ChevronRight, ExternalLink, Plus, Trash2, X } from 'lucide-react';
-import { TournamentStatusPill } from '../../components/common/StatusPill';
-import { useAuth } from '../../contexts/AuthContext';
 import {
-  DIVISION_LABELS,
-  TENNIS_RULE_PRESETS,
-} from '../../lib/sports/sportRegistry';
+  ArrowLeft,
+  ChevronRight,
+  ExternalLink,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { TournamentStatusPill } from '../../components/common/StatusPill';
+import {
+  CategoryForm,
+  type CategoryFormValues,
+} from '../../components/organizer/CategoryForm';
 import {
   createCategory,
   deleteTournament,
   findUserByEmail,
+  getCategoryDoc,
   getTournament,
+  updateCategoryConfig,
   updateTournament,
 } from '../../services/tournamentService';
+import { useAuth } from '../../contexts/AuthContext';
 import type {
-  DivisionType,
-  ScoringMode,
+  CategoryDoc,
   Tournament,
-  TournamentFormat,
   TournamentStatus,
 } from '../../types/tournament';
 
@@ -32,33 +40,109 @@ export function OrganizerTournamentPage() {
   const [showAddCat, setShowAddCat] = useState(false);
 
   // Tournament edit fields
+  const [editingTournament, setEditingTournament] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editVenue, setEditVenue] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editStartDate, setEditStartDate] = useState('');
+  const [editEndDate, setEditEndDate] = useState('');
   const [courtsText, setCourtsText] = useState('');
   const [coHostEmail, setCoHostEmail] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Category creation fields
-  const [catName, setCatName] = useState("Men's Singles");
-  const [division, setDivision] = useState<DivisionType>('mens_singles');
-  const [format, setFormat] = useState<TournamentFormat>('pool_knockout');
-  const [scoringMode, setScoringMode] = useState<ScoringMode>('point');
-  const [presetId, setPresetId] = useState(TENNIS_RULE_PRESETS[0].id);
-  const [poolCount, setPoolCount] = useState(2);
-  const [advancePerPool, setAdvancePerPool] = useState(2);
-  const [thirdPlaceMatch, setThirdPlaceMatch] = useState(true);
+  // Category editing state
+  const [editingCategory, setEditingCategory] = useState<CategoryDoc | null>(null);
+  const [loadingCatId, setLoadingCatId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const syncTournamentFields = (t: Tournament) => {
+    setEditTitle(t.title);
+    setEditVenue(t.venue);
+    setEditCity(t.city ?? '');
+    setEditDescription(t.description ?? '');
+    setEditStartDate(t.startDate);
+    setEditEndDate(t.endDate);
+    setCourtsText(t.courts.join(', '));
+  };
 
   const load = async () => {
     if (!tournamentId) return;
     setLoading(true);
-    const t = await getTournament(tournamentId);
-    setTournament(t);
-    if (t) setCourtsText(t.courts.join(', '));
-    setLoading(false);
+    try {
+      const t = await getTournament(tournamentId);
+      setTournament(t);
+      if (t) syncTournamentFields(t);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     load();
   }, [tournamentId]);
+
+  const handleOpenEditTournament = () => {
+    if (!tournament) return;
+    syncTournamentFields(tournament);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setEditingTournament(true);
+  };
+
+  const handleSaveTournamentDetails = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!tournament) return;
+    if (editEndDate < editStartDate) {
+      setErrorMsg('End date must be on or after start date.');
+      return;
+    }
+
+    const trimmedTitle = editTitle.trim();
+    const trimmedVenue = editVenue.trim();
+    if (!trimmedTitle || !trimmedVenue) return;
+
+    const courts = courtsText
+      .split(',')
+      .map((c) => c.trim())
+      .filter(Boolean);
+    const nextCourts = courts.length ? courts : ['Court 1'];
+    const trimmedCity = editCity.trim() || undefined;
+    const trimmedDescription = editDescription.trim() || undefined;
+
+    setBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await updateTournament(tournament.id, {
+        title: trimmedTitle,
+        venue: trimmedVenue,
+        city: trimmedCity,
+        description: trimmedDescription,
+        startDate: editStartDate,
+        endDate: editEndDate,
+        courts: nextCourts,
+      });
+      setTournament({
+        ...tournament,
+        title: trimmedTitle,
+        venue: trimmedVenue,
+        city: trimmedCity,
+        description: trimmedDescription,
+        startDate: editStartDate,
+        endDate: editEndDate,
+        courts: nextCourts,
+      });
+      setCourtsText(nextCourts.join(', '));
+      setEditingTournament(false);
+      setStatusMsg('Tournament details updated.');
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleStatusChange = async (status: TournamentStatus) => {
     if (!tournament) return;
@@ -68,12 +152,14 @@ export function OrganizerTournamentPage() {
 
   const handleSaveCourts = async () => {
     if (!tournament) return;
-    const courts = courtsText
+    const parsed = courtsText
       .split(',')
       .map((c) => c.trim())
       .filter(Boolean);
+    const courts = parsed.length ? parsed : ['Court 1'];
     await updateTournament(tournament.id, { courts });
     setTournament({ ...tournament, courts });
+    setCourtsText(courts.join(', '));
     setStatusMsg('Courts updated.');
   };
 
@@ -81,6 +167,7 @@ export function OrganizerTournamentPage() {
     e.preventDefault();
     if (!tournament || !coHostEmail.trim()) return;
     setStatusMsg(null);
+    setErrorMsg(null);
     const found = await findUserByEmail(coHostEmail);
     if (!found) {
       setStatusMsg('No registered user found with that email.');
@@ -97,23 +184,78 @@ export function OrganizerTournamentPage() {
     setStatusMsg(`Added ${found.displayName} as co-organizer.`);
   };
 
-  const handleCreateCategory = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleCreateCategory = async (values: CategoryFormValues) => {
     if (!tournament) return;
     setBusy(true);
+    setErrorMsg(null);
     try {
-      const preset =
-        TENNIS_RULE_PRESETS.find((p) => p.id === presetId) ?? TENNIS_RULE_PRESETS[0];
-      const cat = await createCategory(tournament, catName, {
-        format,
-        division,
-        rules: { ...preset.rules, scoringMode },
-        poolCount: format === 'pool_knockout' ? poolCount : 0,
-        advancePerPool: format === 'pool_knockout' ? advancePerPool : 0,
-        thirdPlaceMatch,
-      });
+      const cat = await createCategory(tournament, values.name, values.config);
       setShowAddCat(false);
       navigate(`/host/tournament/${tournament.id}/category/${cat.id}`);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartEditCategory = async (categoryId: string) => {
+    if (!tournament) return;
+    if (editingCategory?.id === categoryId) {
+      setEditingCategory(null);
+      return;
+    }
+    setLoadingCatId(categoryId);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const catDoc = await getCategoryDoc(tournament.id, categoryId);
+      if (!catDoc) {
+        setErrorMsg('Category could not be loaded.');
+        return;
+      }
+      setEditingCategory(catDoc);
+      setShowAddCat(false);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setLoadingCatId(null);
+    }
+  };
+
+  const handleSaveCategoryEdit = async (values: CategoryFormValues) => {
+    if (!tournament || !editingCategory) return;
+    setBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const nextStatus = values.status ?? editingCategory.status;
+      await updateCategoryConfig(
+        tournament.id,
+        editingCategory.id,
+        values.name,
+        values.config,
+        nextStatus
+      );
+      setTournament({
+        ...tournament,
+        categorySummaries: tournament.categorySummaries.map((s) =>
+          s.id === editingCategory.id
+            ? {
+                ...s,
+                name: values.name,
+                division: values.config.division,
+                format: values.config.format,
+                scoringMode: values.config.rules.scoringMode,
+                status: nextStatus,
+              }
+            : s
+        ),
+      });
+      setEditingCategory(null);
+      setStatusMsg(`Updated "${values.name}".`);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -156,14 +298,148 @@ export function OrganizerTournamentPage() {
       {/* Tournament Controls */}
       <div className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <h1 className="text-lg font-extrabold">{tournament.title}</h1>
             <p className="text-xs text-slate-500">
-              {tournament.venue} · {tournament.startDate}
+              {tournament.venue}
+              {tournament.city ? `, ${tournament.city}` : ''} · {tournament.startDate}
+              {tournament.endDate && tournament.endDate !== tournament.startDate
+                ? ` – ${tournament.endDate}`
+                : ''}
             </p>
+            {tournament.description && (
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                {tournament.description}
+              </p>
+            )}
           </div>
-          <TournamentStatusPill status={tournament.status} />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <TournamentStatusPill status={tournament.status} />
+            <button
+              type="button"
+              onClick={() =>
+                editingTournament
+                  ? setEditingTournament(false)
+                  : handleOpenEditTournament()
+              }
+              aria-label="Edit tournament details"
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {editingTournament ? (
+                <>
+                  <X className="h-3.5 w-3.5" /> Close
+                </>
+              ) : (
+                <>
+                  <Pencil className="h-3.5 w-3.5" /> Edit
+                </>
+              )}
+            </button>
+          </div>
         </div>
+
+        {editingTournament && (
+          <form
+            onSubmit={handleSaveTournamentDetails}
+            className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/30 p-3.5 dark:border-emerald-800/70 dark:bg-emerald-950/20"
+          >
+            <h2 className="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+              Edit Tournament Details
+            </h2>
+            <label className="block space-y-1 text-[11px] font-semibold text-slate-500">
+              <span>Title</span>
+              <input
+                type="text"
+                required
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                placeholder="Tournament Title"
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1 text-[11px] font-semibold text-slate-500">
+                <span>Venue</span>
+                <input
+                  type="text"
+                  required
+                  value={editVenue}
+                  onChange={(e) => setEditVenue(e.target.value)}
+                  placeholder="Club / Venue"
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              </label>
+              <label className="space-y-1 text-[11px] font-semibold text-slate-500">
+                <span>City (optional)</span>
+                <input
+                  type="text"
+                  value={editCity}
+                  onChange={(e) => setEditCity(e.target.value)}
+                  placeholder="City"
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1 text-[11px] font-semibold text-slate-500">
+                <span>Start Date</span>
+                <input
+                  type="date"
+                  required
+                  value={editStartDate}
+                  onChange={(e) => setEditStartDate(e.target.value)}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              </label>
+              <label className="space-y-1 text-[11px] font-semibold text-slate-500">
+                <span>End Date</span>
+                <input
+                  type="date"
+                  required
+                  value={editEndDate}
+                  onChange={(e) => setEditEndDate(e.target.value)}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              </label>
+            </div>
+            <label className="block space-y-1 text-[11px] font-semibold text-slate-500">
+              <span>Description (optional)</span>
+              <textarea
+                rows={2}
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                placeholder="Format notes, entry rules, contact info..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </label>
+            <label className="block space-y-1 text-[11px] font-semibold text-slate-500">
+              <span>Courts (comma-separated)</span>
+              <input
+                type="text"
+                value={courtsText}
+                onChange={(e) => setCourtsText(e.target.value)}
+                placeholder="Court 1, Court 2"
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingTournament(false)}
+                className="min-h-[42px] flex-1 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[42px] flex-1 rounded-xl bg-emerald-600 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {busy ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        )}
 
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1 text-[11px] font-semibold text-slate-500">
@@ -196,22 +472,24 @@ export function OrganizerTournamentPage() {
           </label>
         </div>
 
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={courtsText}
-            onChange={(e) => setCourtsText(e.target.value)}
-            placeholder="Court 1, Court 2"
-            className="min-h-[42px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-800"
-          />
-          <button
-            type="button"
-            onClick={handleSaveCourts}
-            className="min-h-[42px] rounded-xl bg-slate-900 px-3.5 text-xs font-bold text-white dark:bg-emerald-600"
-          >
-            Save Courts
-          </button>
-        </div>
+        {!editingTournament && (
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={courtsText}
+              onChange={(e) => setCourtsText(e.target.value)}
+              placeholder="Court 1, Court 2"
+              className="min-h-[42px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <button
+              type="button"
+              onClick={handleSaveCourts}
+              className="min-h-[42px] rounded-xl bg-slate-900 px-3.5 text-xs font-bold text-white dark:bg-emerald-600"
+            >
+              Save Courts
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleAddCoHost} className="flex gap-2">
           <input
@@ -229,6 +507,12 @@ export function OrganizerTournamentPage() {
           </button>
         </form>
 
+        {errorMsg && (
+          <p className="text-xs font-medium text-rose-700 dark:text-rose-400">
+            {errorMsg}
+          </p>
+        )}
+
         {statusMsg && (
           <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
             {statusMsg}
@@ -243,7 +527,10 @@ export function OrganizerTournamentPage() {
         </h2>
         <button
           type="button"
-          onClick={() => setShowAddCat((v) => !v)}
+          onClick={() => {
+            setShowAddCat((v) => !v);
+            setEditingCategory(null);
+          }}
           className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white"
         >
           {showAddCat ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
@@ -253,126 +540,12 @@ export function OrganizerTournamentPage() {
 
       {/* Add Category Form */}
       {showAddCat && (
-        <form
+        <CategoryForm
+          mode="create"
+          busy={busy}
+          onCancel={() => setShowAddCat(false)}
           onSubmit={handleCreateCategory}
-          className="space-y-3 rounded-3xl border border-emerald-200 bg-white p-4 dark:border-emerald-800/70 dark:bg-slate-900"
-        >
-          <input
-            type="text"
-            required
-            value={catName}
-            onChange={(e) => setCatName(e.target.value)}
-            placeholder="Category Name"
-            className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-          />
-
-          <div className="grid grid-cols-2 gap-2">
-            <label className="space-y-1 text-[11px] font-semibold text-slate-500">
-              <span>Division</span>
-              <select
-                value={division}
-                onChange={(e) => {
-                  const div = e.target.value as DivisionType;
-                  setDivision(div);
-                  setCatName(DIVISION_LABELS[div]);
-                }}
-                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-800"
-              >
-                {Object.entries(DIVISION_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="space-y-1 text-[11px] font-semibold text-slate-500">
-              <span>Draw Format</span>
-              <select
-                value={format}
-                onChange={(e) => setFormat(e.target.value as TournamentFormat)}
-                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-800"
-              >
-                <option value="pool_knockout">Pool Stage &rarr; Knockout</option>
-                <option value="knockout">Direct Knockout</option>
-              </select>
-            </label>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <label className="space-y-1 text-[11px] font-semibold text-slate-500">
-              <span>Match Scoring</span>
-              <select
-                value={scoringMode}
-                onChange={(e) => setScoringMode(e.target.value as ScoringMode)}
-                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-800"
-              >
-                <option value="point">Point-by-Point (0/15/30/40)</option>
-                <option value="game">Quick Game-by-Game</option>
-              </select>
-            </label>
-
-            <label className="space-y-1 text-[11px] font-semibold text-slate-500">
-              <span>Tennis Rules</span>
-              <select
-                value={presetId}
-                onChange={(e) => setPresetId(e.target.value)}
-                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-800"
-              >
-                {TENNIS_RULE_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          {format === 'pool_knockout' && (
-            <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1 text-[11px] font-semibold text-slate-500">
-                <span>Number of Pools</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={8}
-                  value={poolCount}
-                  onChange={(e) => setPoolCount(Number(e.target.value))}
-                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </label>
-              <label className="space-y-1 text-[11px] font-semibold text-slate-500">
-                <span>Advance per Pool</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={4}
-                  value={advancePerPool}
-                  onChange={(e) => setAdvancePerPool(Number(e.target.value))}
-                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </label>
-            </div>
-          )}
-
-          <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={thirdPlaceMatch}
-              onChange={(e) => setThirdPlaceMatch(e.target.checked)}
-              className="h-4 w-4 rounded accent-emerald-600"
-            />
-            Include 3rd Place Playoff
-          </label>
-
-          <button
-            type="submit"
-            disabled={busy}
-            className="min-h-[44px] w-full rounded-xl bg-emerald-600 text-xs font-bold text-white"
-          >
-            {busy ? 'Creating...' : 'Create Category'}
-          </button>
-        </form>
+        />
       )}
 
       {/* Categories List */}
@@ -383,31 +556,80 @@ export function OrganizerTournamentPage() {
             players and draws.
           </div>
         ) : (
-          tournament.categorySummaries.map((cat) => (
-            <Link
-              key={cat.id}
-              to={`/host/tournament/${tournament.id}/category/${cat.id}`}
-              className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900"
-            >
-              <div>
-                <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  {cat.name}
+          tournament.categorySummaries.map((cat) => {
+            const isEditingThis = editingCategory?.id === cat.id;
+            return (
+              <div key={cat.id} className="space-y-2">
+                <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                  <Link
+                    to={`/host/tournament/${tournament.id}/category/${cat.id}`}
+                    className="min-w-0 flex-1"
+                  >
+                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {cat.name}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                      <span>
+                        {cat.format === 'pool_knockout' ? 'Pool → KO' : 'Direct KO'}
+                      </span>
+                      <span>·</span>
+                      <span>
+                        {cat.scoringMode === 'point'
+                          ? 'Point-by-Point'
+                          : 'Game-by-Game'}
+                      </span>
+                      <span>·</span>
+                      <span>{cat.entryCount} entries</span>
+                    </div>
+                  </Link>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={loadingCatId === cat.id}
+                      onClick={() => handleStartEditCategory(cat.id)}
+                      aria-label={`Edit category ${cat.name}`}
+                      className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      {isEditingThis ? (
+                        <X className="h-3.5 w-3.5" />
+                      ) : (
+                        <Pencil className="h-3.5 w-3.5" />
+                      )}
+                      {loadingCatId === cat.id
+                        ? '...'
+                        : isEditingThis
+                          ? 'Close'
+                          : 'Edit'}
+                    </button>
+                    <Link
+                      to={`/host/tournament/${tournament.id}/category/${cat.id}`}
+                      aria-label={`Open ${cat.name}`}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </Link>
+                  </div>
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                  <span>
-                    {cat.format === 'pool_knockout' ? 'Pool → KO' : 'Direct KO'}
-                  </span>
-                  <span>·</span>
-                  <span>
-                    {cat.scoringMode === 'point' ? 'Point-by-Point' : 'Game-by-Game'}
-                  </span>
-                  <span>·</span>
-                  <span>{cat.entryCount} entries</span>
-                </div>
+
+                {isEditingThis && editingCategory && (
+                  <CategoryForm
+                    key={editingCategory.id}
+                    mode="edit"
+                    initialName={editingCategory.name}
+                    initialConfig={editingCategory.config}
+                    initialStatus={editingCategory.status}
+                    hasExistingDraw={
+                      Object.keys(editingCategory.matches).length > 0 ||
+                      editingCategory.pools.length > 0
+                    }
+                    busy={busy}
+                    onCancel={() => setEditingCategory(null)}
+                    onSubmit={handleSaveCategoryEdit}
+                  />
+                )}
               </div>
-              <ChevronRight className="h-4 w-4 text-slate-400" />
-            </Link>
-          ))
+            );
+          })
         )}
       </div>
 
