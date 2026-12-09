@@ -1,0 +1,683 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Check,
+  Play,
+  Shuffle,
+  Trash2,
+  Trophy,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { BracketView } from '../../components/common/BracketView';
+import { PoolTable } from '../../components/common/PoolTable';
+import { MatchStatusPill } from '../../components/common/StatusPill';
+import { isDoublesDivision } from '../../lib/sports/sportRegistry';
+import {
+  generateDirectKnockoutBracket,
+  generateKnockoutFromPools,
+} from '../../lib/tournament/bracketGenerator';
+import {
+  formatEntryDisplayName,
+  generatePoolSchedule,
+  randomizePools,
+} from '../../lib/tournament/poolGenerator';
+import { calculatePoolStandings } from '../../lib/tournament/standings';
+import { formatScoreSummary } from '../../lib/tournament/tennisScoring';
+import {
+  addOrUpdateCategoryEntry,
+  appendKnockoutMatches,
+  approveRegistrationToCategory,
+  commitCategoryDraw,
+  getCategoryDoc,
+  getTournament,
+  listRegistrations,
+  rejectRegistration,
+  removeCategoryEntry,
+  startLiveMatch,
+} from '../../services/tournamentService';
+import type {
+  CategoryDoc,
+  CategoryEntry,
+  CompactMatch,
+  PoolGroup,
+  RegistrationRequest,
+  Tournament,
+} from '../../types/tournament';
+
+type ManageTab = 'players' | 'draw' | 'matches';
+
+export function CategoryManagePage() {
+  const { tournamentId, categoryId } = useParams<{
+    tournamentId: string;
+    categoryId: string;
+  }>();
+  const navigate = useNavigate();
+
+  const [tournament, setTournament] = useState<Tournament | null>(null);
+  const [category, setCategory] = useState<CategoryDoc | null>(null);
+  const [registrations, setRegistrations] = useState<RegistrationRequest[]>([]);
+  const [tab, setTab] = useState<ManageTab>('players');
+  const [loading, setLoading] = useState(true);
+
+  // Manual entry fields
+  const [playerName, setPlayerName] = useState('');
+  const [partnerName, setPartnerName] = useState('');
+  const [seedInput, setSeedInput] = useState('');
+  const [clubInput, setClubInput] = useState('');
+
+  // Draft randomized draw preview
+  const [previewPools, setPreviewPools] = useState<PoolGroup[] | null>(null);
+  const [previewMatches, setPreviewMatches] = useState<Record<string, CompactMatch> | null>(
+    null
+  );
+  const [poolCountEdit, setPoolCountEdit] = useState(2);
+  const [selectedCourtByMatch, setSelectedCourtByMatch] = useState<Record<string, string>>(
+    {}
+  );
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadAll = async () => {
+    if (!tournamentId || !categoryId) return;
+    setLoading(true);
+    const [t, c, regs] = await Promise.all([
+      getTournament(tournamentId),
+      getCategoryDoc(tournamentId, categoryId),
+      listRegistrations(tournamentId, categoryId),
+    ]);
+    setTournament(t);
+    setCategory(c);
+    setRegistrations(regs);
+    if (c?.config.poolCount) setPoolCountEdit(c.config.poolCount);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, [tournamentId, categoryId]);
+
+  const entries = useMemo(
+    () =>
+      Object.values(category?.entries ?? {}).sort(
+        (a, b) => (a.seed ?? 999) - (b.seed ?? 999) || a.name.localeCompare(b.name)
+      ),
+    [category]
+  );
+
+  const pendingRegs = useMemo(
+    () => registrations.filter((r) => r.status === 'pending'),
+    [registrations]
+  );
+
+  const matchesList = useMemo(
+    () =>
+      Object.values(category?.matches ?? {}).sort(
+        (a, b) => a.round - b.round || a.slot - b.slot
+      ),
+    [category]
+  );
+
+  const handleAddManualPlayer = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!tournament || !category || !playerName.trim()) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const id = `e_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const parsedSeed = Number.parseInt(seedInput, 10);
+      const entry: CategoryEntry = {
+        id,
+        name: playerName.trim(),
+        partnerName: partnerName.trim() || undefined,
+        seed: Number.isFinite(parsedSeed) && parsedSeed > 0 ? parsedSeed : undefined,
+        club: clubInput.trim() || undefined,
+        status: 'approved',
+        createdAt: Date.now(),
+      };
+      const approvedCount =
+        entries.filter((x) => x.status === 'approved').length + 1;
+      await addOrUpdateCategoryEntry(tournament.id, category.id, entry, approvedCount);
+      setCategory({
+        ...category,
+        entries: { ...category.entries, [entry.id]: entry },
+      });
+      setPlayerName('');
+      setPartnerName('');
+      setSeedInput('');
+      setClubInput('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveEntry = async (entryId: string) => {
+    if (!tournament || !category) return;
+    const nextEntries = { ...category.entries };
+    delete nextEntries[entryId];
+    const remaining = Object.values(nextEntries).filter(
+      (e) => e.status === 'approved'
+    ).length;
+    await removeCategoryEntry(tournament.id, category.id, entryId, remaining);
+    setCategory({ ...category, entries: nextEntries });
+  };
+
+  const handleApproveReg = async (reg: RegistrationRequest) => {
+    if (!tournament || !category) return;
+    const entryId = `u_${reg.uid}`;
+    const newEntry: CategoryEntry = {
+      id: entryId,
+      uid: reg.uid,
+      name: reg.displayName,
+      partnerName: reg.partnerName,
+      club: reg.club,
+      status: 'approved',
+      createdAt: Date.now(),
+    };
+    const count =
+      Object.values(category.entries).filter((e) => e.status === 'approved').length + 1;
+    await approveRegistrationToCategory(
+      tournament.id,
+      category.id,
+      reg,
+      newEntry,
+      count
+    );
+    setRegistrations((prev) =>
+      prev.map((r) => (r.id === reg.id ? { ...r, status: 'approved' } : r))
+    );
+    setCategory({
+      ...category,
+      entries: { ...category.entries, [newEntry.id]: newEntry },
+    });
+  };
+
+  const handleRejectReg = async (reg: RegistrationRequest) => {
+    if (!tournament) return;
+    await rejectRegistration(tournament.id, reg.id);
+    setRegistrations((prev) =>
+      prev.map((r) => (r.id === reg.id ? { ...r, status: 'rejected' } : r))
+    );
+  };
+
+  const handlePreviewRandomize = () => {
+    if (!category) return;
+    const active = entries.filter((e) => e.status === 'approved');
+    if (active.length < 2) {
+      setNotice('Add at least 2 players before generating a draw.');
+      return;
+    }
+    setNotice(null);
+
+    if (category.config.format === 'pool_knockout') {
+      const pools = randomizePools(active, poolCountEdit);
+      const matchMap: Record<string, CompactMatch> = {};
+      for (const pool of pools) {
+        for (const m of generatePoolSchedule(pool, category.entries)) {
+          matchMap[m.id] = m;
+        }
+      }
+      setPreviewPools(pools);
+      setPreviewMatches(matchMap);
+    } else {
+      const ko = generateDirectKnockoutBracket(
+        active,
+        category.config.thirdPlaceMatch
+      );
+      setPreviewPools([]);
+      setPreviewMatches(ko);
+    }
+  };
+
+  const handleCommitDraw = async () => {
+    if (!tournament || !category || !previewMatches) return;
+    setBusy(true);
+    try {
+      const nextStatus =
+        category.config.format === 'pool_knockout' ? 'pool' : 'knockout';
+      await commitCategoryDraw(
+        tournament.id,
+        category.id,
+        nextStatus,
+        previewPools ?? [],
+        previewMatches
+      );
+      setCategory({
+        ...category,
+        status: nextStatus,
+        pools: previewPools ?? [],
+        matches: previewMatches,
+      });
+      setPreviewPools(null);
+      setPreviewMatches(null);
+      setTab('matches');
+      setNotice('Draw published! You can now assign courts and start live scoring.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAdvancePoolsToKnockout = async () => {
+    if (!tournament || !category || category.pools.length === 0) return;
+    setBusy(true);
+    try {
+      const standingsByPool: Record<string, ReturnType<typeof calculatePoolStandings>> =
+        {};
+      for (const p of category.pools) {
+        standingsByPool[p.id] = calculatePoolStandings(
+          p,
+          category.entries,
+          matchesList
+        );
+      }
+      const ko = generateKnockoutFromPools(
+        category.pools,
+        standingsByPool,
+        category.config.advancePerPool,
+        category.config.thirdPlaceMatch
+      );
+      await appendKnockoutMatches(tournament.id, category.id, ko);
+      setCategory({
+        ...category,
+        status: 'knockout',
+        matches: { ...category.matches, ...ko },
+      });
+      setNotice('Knockout bracket generated from current pool standings!');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLaunchScorer = async (
+    match: CompactMatch,
+    initialStatus: 'called' | 'live'
+  ) => {
+    if (!tournament || !category) return;
+    const court =
+      selectedCourtByMatch[match.id] ?? match.court ?? tournament.courts[0] ?? 'Court 1';
+    if (match.status === 'live' || match.status === 'called' || match.status === 'paused') {
+      navigate(`/host/score/${tournament.id}/${category.id}/${match.id}`);
+      return;
+    }
+    setBusy(true);
+    try {
+      await startLiveMatch(tournament, category, match, court, initialStatus);
+      navigate(`/host/score/${tournament.id}/${category.id}/${match.id}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading || !tournament || !category) {
+    return <div className="h-40 animate-pulse rounded-2xl bg-white dark:bg-slate-900" />;
+  }
+
+  const hasKnockoutAlready = matchesList.some((m) => m.stage === 'knockout');
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <Link
+          to={`/host/tournament/${tournament.id}`}
+          className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> {tournament.title}
+        </Link>
+        <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-800 dark:bg-orange-950/70 dark:text-orange-300">
+          {category.name}
+        </span>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex rounded-2xl bg-slate-200/70 p-1 dark:bg-slate-800">
+        {(
+          [
+            { id: 'players', label: `Players (${entries.length})` },
+            { id: 'draw', label: 'Draw / Pools' },
+            { id: 'matches', label: `Matches (${matchesList.length})` },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`min-h-[38px] flex-1 rounded-xl text-xs font-semibold ${
+              tab === t.id
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {notice && (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300">
+          {notice}
+        </div>
+      )}
+
+      {/* PLAYERS TAB */}
+      {tab === 'players' && (
+        <div className="space-y-4">
+          {pendingRegs.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50/50 p-4 dark:border-amber-700/80 dark:bg-amber-950/30">
+              <h2 className="text-xs font-bold text-amber-900 uppercase dark:text-amber-300">
+                Pending Self-Registrations ({pendingRegs.length})
+              </h2>
+              {pendingRegs.map((reg) => (
+                <div
+                  key={reg.id}
+                  className="flex items-center justify-between gap-2 rounded-xl bg-white p-3 text-xs dark:bg-slate-900"
+                >
+                  <div>
+                    <div className="font-bold">
+                      {reg.displayName}
+                      {reg.partnerName ? ` / ${reg.partnerName}` : ''}
+                    </div>
+                    {reg.club && <div className="text-slate-400">{reg.club}</div>}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleApproveReg(reg)}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white"
+                      title="Approve"
+                    >
+                      <Check className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRejectReg(reg)}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-rose-600 text-white"
+                      title="Reject"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form
+            onSubmit={handleAddManualPlayer}
+            className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-bold">
+              <UserPlus className="h-4 w-4 text-emerald-600" />
+              Add Player / Walk-in Entry
+            </div>
+            <input
+              type="text"
+              required
+              value={playerName}
+              onChange={(e) => setPlayerName(e.target.value)}
+              placeholder="Player 1 Name"
+              className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+            {isDoublesDivision(category.config.division) && (
+              <input
+                type="text"
+                required
+                value={partnerName}
+                onChange={(e) => setPartnerName(e.target.value)}
+                placeholder="Partner Name"
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                min={1}
+                value={seedInput}
+                onChange={(e) => setSeedInput(e.target.value)}
+                placeholder="Seed # (optional)"
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+              <input
+                type="text"
+                value={clubInput}
+                onChange={(e) => setClubInput(e.target.value)}
+                placeholder="Club (optional)"
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={busy}
+              className="min-h-[42px] w-full rounded-xl bg-slate-900 text-xs font-bold text-white dark:bg-emerald-600"
+            >
+              Add to Roster
+            </button>
+          </form>
+
+          <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
+            {entries.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                No entries yet.
+              </div>
+            ) : (
+              entries.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex items-center justify-between px-4 py-3 text-xs"
+                >
+                  <div>
+                    <div className="font-semibold">
+                      {formatEntryDisplayName(entry)}
+                      {entry.seed && (
+                        <span className="ml-1.5 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 dark:bg-violet-950/70 dark:text-violet-300">
+                          Seed #{entry.seed}
+                        </span>
+                      )}
+                    </div>
+                    {entry.club && (
+                      <div className="text-[11px] text-slate-400">{entry.club}</div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveEntry(entry.id)}
+                    className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50"
+                    title="Remove entry"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* DRAW & RANDOMIZER TAB */}
+      {tab === 'draw' && (
+        <div className="space-y-4">
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="text-sm font-bold">Draw &amp; Pool Randomizer</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Seeded players are balanced across pools/halves automatically; unseeded
+              players are cryptographically shuffled.
+            </p>
+
+            {category.config.format === 'pool_knockout' && (
+              <label className="flex items-center justify-between text-xs font-semibold">
+                <span>Number of Pools</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={poolCountEdit}
+                  onChange={(e) => setPoolCountEdit(Number(e.target.value))}
+                  className="min-h-[40px] w-20 rounded-xl border border-slate-300 bg-white px-3 text-center dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+            )}
+
+            <button
+              type="button"
+              onClick={handlePreviewRandomize}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-xs font-bold text-white dark:bg-emerald-600"
+            >
+              <Shuffle className="h-4 w-4" />
+              {previewMatches ? 'Re-Shuffle Preview' : 'Randomize Draw Preview'}
+            </button>
+          </div>
+
+          {previewMatches && (
+            <div className="space-y-3 rounded-2xl border border-emerald-300 bg-emerald-50/30 p-4 dark:border-emerald-800 dark:bg-emerald-950/20">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold text-emerald-800 uppercase dark:text-emerald-300">
+                  Preview (Not Published Yet)
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleCommitDraw}
+                  className="min-h-[38px] rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white"
+                >
+                  {busy ? 'Saving...' : 'Publish Draw'}
+                </button>
+              </div>
+
+              {previewPools && previewPools.length > 0 ? (
+                previewPools.map((p) => (
+                  <PoolTable
+                    key={p.id}
+                    poolName={p.name}
+                    rows={calculatePoolStandings(p, category.entries, [])}
+                    advanceCount={category.config.advancePerPool}
+                  />
+                ))
+              ) : (
+                <BracketView matches={Object.values(previewMatches)} />
+              )}
+            </div>
+          )}
+
+          {category.config.format === 'pool_knockout' &&
+            category.pools.length > 0 &&
+            !hasKnockoutAlready && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold">Ready for Knockout Stage?</div>
+                    <div className="text-[11px] text-slate-500">
+                      Seeds top {category.config.advancePerPool} from each pool into the
+                      elimination bracket.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleAdvancePoolsToKnockout}
+                    className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white"
+                  >
+                    <Trophy className="h-4 w-4" />
+                    Build Bracket
+                  </button>
+                </div>
+              </div>
+            )}
+        </div>
+      )}
+
+      {/* MATCHES & COURTS TAB */}
+      {tab === 'matches' && (
+        <div className="space-y-2.5">
+          {matchesList.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+              Generate a draw in the Draw / Pools tab first.
+            </div>
+          ) : (
+            matchesList.map((m) => {
+              const readyToPlay = Boolean(m.p1Id && m.p2Id);
+              const isFinished =
+                m.status === 'completed' ||
+                m.status === 'walkover' ||
+                m.status === 'retired';
+              const isActiveLive =
+                m.status === 'live' || m.status === 'called' || m.status === 'paused';
+
+              return (
+                <div
+                  key={m.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      {m.roundLabel}
+                    </span>
+                    <MatchStatusPill status={m.status} />
+                  </div>
+
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    {m.p1Name} <span className="font-normal text-slate-400">vs</span>{' '}
+                    {m.p2Name}
+                  </div>
+
+                  {m.sets.length > 0 && (
+                    <div className="mt-1 font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                      {formatScoreSummary(m.sets, m.tiebreaks)}
+                    </div>
+                  )}
+
+                  {readyToPlay && !isFinished && (
+                    <div className="mt-3 flex items-center gap-2">
+                      <select
+                        value={
+                          selectedCourtByMatch[m.id] ??
+                          m.court ??
+                          tournament.courts[0] ??
+                          'Court 1'
+                        }
+                        onChange={(e) =>
+                          setSelectedCourtByMatch((prev) => ({
+                            ...prev,
+                            [m.id]: e.target.value,
+                          }))
+                        }
+                        disabled={isActiveLive}
+                        className="min-h-[38px] flex-1 rounded-xl border border-slate-300 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                      >
+                        {tournament.courts.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+
+                      {!isActiveLive && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleLaunchScorer(m, 'called')}
+                          className="min-h-[38px] rounded-xl bg-sky-600 px-3 text-xs font-bold text-white"
+                        >
+                          Call
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleLaunchScorer(m, 'live')}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        {isActiveLive ? 'Scorer' : 'Start Live'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

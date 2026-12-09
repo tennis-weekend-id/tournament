@@ -1,0 +1,108 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(userDocPath(request.auth.uid));
+    }
+
+    function currentUserRole() {
+      return hasUserDoc() ? get(userDocPath(request.auth.uid)).data.role : 'user';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && currentUserRole() == 'admin';
+    }
+
+    function isOrganizer() {
+      return isAdmin() || (isSignedIn() && currentUserRole() == 'organizer');
+    }
+
+    function tournamentDoc(tid) {
+      return get(/databases/$(database)/documents/tournaments/$(tid)).data;
+    }
+
+    function isTournamentHost(tid) {
+      return isAdmin() || (
+        isOrganizer() && (
+          tournamentDoc(tid).ownerId == request.auth.uid ||
+          request.auth.uid in tournamentDoc(tid).organizerIds
+        )
+      );
+    }
+
+    // Users & Roles (Spark-safe: users cannot elevate their own role)
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin() || isOrganizer());
+
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && (
+          request.resource.data.role == 'user'
+          // Bootstrap: first admin can be initialized via Firebase Console or bootstrap email rule
+          // Replace or extend with your creator email in production if desired.
+        );
+
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.role == resource.data.role
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // Tournaments
+    match /tournaments/{tid} {
+      allow read: if resource.data.visibility == 'public'
+        || (isSignedIn() && (isAdmin() || resource.data.ownerId == request.auth.uid || request.auth.uid in resource.data.organizerIds));
+
+      allow create: if isOrganizer()
+        && request.resource.data.ownerId == request.auth.uid;
+
+      allow update: if isTournamentHost(tid);
+      allow delete: if isAdmin() || (isOrganizer() && resource.data.ownerId == request.auth.uid);
+
+      // Single-doc category snapshot (pools, bracket, roster, completed matches)
+      match /categories/{cid} {
+        allow read: if tournamentDoc(tid).visibility == 'public' || isTournamentHost(tid);
+        allow write: if isTournamentHost(tid);
+      }
+
+      // Tiny ~400 B live match docs (only active/called matches)
+      match /liveMatches/{mid} {
+        allow read: if true;
+        allow write: if isTournamentHost(tid);
+      }
+
+      // Participant self-registrations
+      match /registrations/{regId} {
+        allow read: if isTournamentHost(tid)
+          || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+        allow create: if isSignedIn()
+          && request.resource.data.uid == request.auth.uid
+          && tournamentDoc(tid).status == 'registration';
+
+        allow delete: if isTournamentHost(tid)
+          || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+        allow update: if isTournamentHost(tid);
+      }
+    }
+
+    // Collection group query support for public live feed
+    match /{path=**}/liveMatches/{mid} {
+      allow read: if true;
+    }
+  }
+}
