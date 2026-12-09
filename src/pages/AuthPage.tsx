@@ -123,7 +123,7 @@ export function AuthPage() {
             </p>
           )}
           {error && (
-            <p className="mt-3 text-xs font-medium text-rose-600 dark:text-rose-400">
+            <p className="mt-3 text-xs font-medium text-rose-600 wrap-anywhere dark:text-rose-400">
               {error}
             </p>
           )}
@@ -272,7 +272,7 @@ export function AuthPage() {
           </p>
         )}
         {error && (
-          <p className="mt-3 text-xs font-medium text-rose-600 dark:text-rose-400">
+          <p className="mt-3 text-xs font-medium text-rose-600 wrap-anywhere dark:text-rose-400">
             {error}
           </p>
         )}

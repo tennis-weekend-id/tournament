@@ -91,7 +91,7 @@ export function TournamentsPage() {
       </div>
 
       {error && (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-300">
+        <div className="overflow-hidden rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-700 wrap-anywhere dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-300">
           {error}
         </div>
       )}

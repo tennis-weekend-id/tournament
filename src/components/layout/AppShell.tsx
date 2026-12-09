@@ -30,7 +30,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   ];
 
   return (
-    <div className="min-h-dvh bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="min-h-dvh overflow-x-clip bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Frosted Safe-Area Top Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-slate-50/90 backdrop-blur-md pt-safe dark:border-slate-800/80 dark:bg-slate-950/90">
         <div className="mx-auto flex max-w-lg items-center justify-between gap-2 px-4 py-2.5">
@@ -84,7 +84,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       {/* Main Mobile Container */}
-      <main className="mx-auto max-w-lg px-4 pb-24 pt-4">
+      <main className="mx-auto w-full max-w-lg px-4 pb-24 pt-4">
         {!isConfigured && (
           <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-700/80 dark:bg-amber-950/50 dark:text-amber-200">
             <div className="font-bold">Firebase not configured</div>
@@ -98,7 +98,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
 
       {/* Frosted Sticky Bottom Navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-md pb-safe dark:border-slate-800/80 dark:bg-slate-900/95">
+      <nav className="fixed inset-x-0 bottom-0 z-30 w-full border-t border-slate-200/80 bg-white/95 backdrop-blur-md pb-safe dark:border-slate-800/80 dark:bg-slate-900/95">
         <div className="mx-auto flex max-w-lg items-center justify-around px-2">
           {navItems.map((item) => {
             const Icon = item.icon;

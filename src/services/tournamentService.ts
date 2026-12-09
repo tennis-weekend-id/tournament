@@ -52,11 +52,13 @@ export async function listPublicTournaments(): Promise<Tournament[]> {
   const q = query(
     collection(db, 'tournaments'),
     where('visibility', '==', 'public'),
-    orderBy('startDate', 'desc'),
-    limit(40)
+    limit(100)
   );
   const snap = await getDocs(q);
-  return snap.docs.map((d) => d.data() as Tournament);
+  return snap.docs
+    .map((d) => d.data() as Tournament)
+    .sort((a, b) => (b.startDate ?? '').localeCompare(a.startDate ?? ''))
+    .slice(0, 40);
 }
 
 export async function listOrganizerTournaments(
@@ -94,9 +96,12 @@ export async function getCategoryDoc(
   return snap.exists() ? (snap.data() as CategoryDoc) : null;
 }
 
+const ACTIVE_LIVE_STATUSES = new Set<LiveMatchDoc['status']>(['called', 'live', 'paused']);
+
 /**
  * Subscribes ONLY to tiny ephemeral liveMatches documents (~400 B each).
  * Supports both global Live Feed (collectionGroup) and single-tournament Live tab.
+ * Global feed avoids collectionGroup where/orderBy so it works without custom Firestore indexes.
  */
 export function subscribeLiveMatches(
   tournamentId: string | undefined,
@@ -110,17 +115,22 @@ export function subscribeLiveMatches(
         orderBy('updatedAt', 'desc'),
         limit(24)
       )
-    : query(
-        collectionGroup(db, 'liveMatches'),
-        where('status', 'in', ['called', 'live', 'paused']),
-        orderBy('updatedAt', 'desc'),
-        limit(30)
-      );
+    : query(collectionGroup(db, 'liveMatches'), limit(100));
 
   return onSnapshot(
     q,
     (snap) => {
-      onData(snap.docs.map((d) => d.data() as LiveMatchDoc));
+      const docs = snap.docs.map((d) => d.data() as LiveMatchDoc);
+      if (tournamentId) {
+        onData(docs);
+        return;
+      }
+      onData(
+        docs
+          .filter((m) => ACTIVE_LIVE_STATUSES.has(m.status))
+          .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+          .slice(0, 30)
+      );
     },
     (err) => {
       onError?.(err);
