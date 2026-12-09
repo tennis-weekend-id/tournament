@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LiveMatchDoc, Tournament } from '../../types/tournament';
+import type { CategoryDoc, LiveMatchDoc, Tournament } from '../../types/tournament';
 
 const firestoreMocks = vi.hoisted(() => ({
   collection: vi.fn((_db, ...path: string[]) => ({ type: 'collection', path })),
@@ -43,10 +43,15 @@ vi.mock('../../lib/firebase', () => ({
 
 import {
   commitCategoryDraw,
+  completeMatch,
   deleteCategoryDraw,
+  getCategoryDoc,
   listPublicTournaments,
+  startLiveMatch,
   subscribeLiveMatches,
+  subscribeSingleLiveMatch,
   updateCategoryConfig,
+  updateLiveMatchScore,
   updateTournament,
 } from '../tournamentService';
 
@@ -393,5 +398,148 @@ describe('tournament and category editing service', () => {
         categorySummaries: [expect.objectContaining({ id: 'c1', status: 'registration' })],
       })
     );
+  });
+
+  it('encodes sets without nested arrays on live match writes and decodes them on reads', async () => {
+    const batch = {
+      set: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+      commit: vi.fn().mockResolvedValue(undefined),
+    };
+    firestoreMocks.writeBatch.mockReturnValue(batch);
+
+    const tournament: Tournament = {
+      id: 't1',
+      title: 'Open',
+      sport: 'tennis',
+      venue: 'Club',
+      startDate: '2026-05-01',
+      endDate: '2026-05-02',
+      status: 'ongoing',
+      visibility: 'public',
+      courts: ['Court 1'],
+      ownerId: 'u1',
+      organizerIds: ['u1'],
+      categorySummaries: [],
+      liveMatchCount: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const category: CategoryDoc = {
+      id: 'c1',
+      tournamentId: 't1',
+      name: 'Singles',
+      status: 'knockout',
+      config: {
+        format: 'knockout',
+        division: 'mens_singles',
+        rules: {
+          scoringMode: 'point',
+          setsToWin: 1,
+          gamesPerSet: 6,
+          tiebreakAt: 6,
+          noAd: false,
+          superTiebreakFinalSet: false,
+        },
+        poolCount: 0,
+        advancePerPool: 0,
+        thirdPlaceMatch: false,
+      },
+      entries: {},
+      pools: [],
+      matches: {
+        m1: {
+          id: 'm1',
+          stage: 'knockout',
+          round: 1,
+          roundLabel: 'Final',
+          slot: 1,
+          p1Id: 'p1',
+          p2Id: 'p2',
+          p1Name: 'Alice',
+          p2Name: 'Bob',
+          status: 'scheduled',
+          sets: [],
+          updatedAt: 1,
+        },
+      },
+      updatedAt: 1,
+    };
+
+    const created = await startLiveMatch(tournament, category, category.matches.m1, 'Court 1', 'live');
+    expect(created.sets).toEqual([[0, 0]]);
+    expect(batch.set).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1', 'liveMatches', 'm1'] },
+      expect.objectContaining({
+        sets: [{ p1: 0, p2: 0 }],
+      })
+    );
+    expect(batch.commit).toHaveBeenCalledTimes(1);
+
+    await updateLiveMatchScore('t1', 'm1', {
+      sets: [
+        [6, 4],
+        [1, 0],
+      ],
+    });
+    expect(firestoreMocks.updateDoc).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1', 'liveMatches', 'm1'] },
+      expect.objectContaining({
+        sets: [
+          { p1: 6, p2: 4 },
+          { p1: 1, p2: 0 },
+        ],
+      })
+    );
+
+    await completeMatch('t1', category, 'm1', {
+      status: 'completed',
+      sets: [[6, 4]],
+      winnerId: 'p1',
+      court: 'Court 1',
+    });
+    expect(batch.update).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1', 'categories', 'c1'] },
+      expect.objectContaining({
+        'matches.m1': expect.objectContaining({
+          sets: [{ p1: 6, p2: 4 }],
+          winnerId: 'p1',
+        }),
+      })
+    );
+
+    firestoreMocks.getDoc.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({
+        ...category,
+        matches: {
+          m1: {
+            ...category.matches.m1,
+            status: 'completed',
+            sets: [{ p1: 6, p2: 4 }],
+          },
+        },
+      }),
+    });
+    const fetchedCategory = await getCategoryDoc('t1', 'c1');
+    expect(fetchedCategory?.matches.m1.sets).toEqual([[6, 4]]);
+
+    let liveCallback: ((snap: { exists: () => boolean; data: () => unknown }) => void) | undefined;
+    firestoreMocks.onSnapshot.mockImplementationOnce((_ref, onNext) => {
+      liveCallback = onNext;
+      return vi.fn();
+    });
+    const receivedLive: Array<LiveMatchDoc | null> = [];
+    subscribeSingleLiveMatch('t1', 'm1', (doc) => receivedLive.push(doc));
+    liveCallback?.({
+      exists: () => true,
+      data: () => ({
+        ...created,
+        sets: [{ p1: 3, p2: 2 }],
+      }),
+    });
+    expect(receivedLive[0]?.sets).toEqual([[3, 2]]);
   });
 });

@@ -42,6 +42,65 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
   return out as T;
 }
 
+interface StoredSetScore {
+  p1: number;
+  p2: number;
+}
+
+/**
+ * Firestore rejects nested arrays (`Array<[number, number]>`), so set tuples
+ * are stored as `{ p1, p2 }` objects in Firestore and decoded back to tuples on read.
+ */
+function encodeSets(sets: Array<[number, number]>): StoredSetScore[] {
+  return sets.map(([p1, p2]) => ({ p1, p2 }));
+}
+
+function decodeSets(raw: unknown): Array<[number, number]> {
+  if (!Array.isArray(raw)) return [];
+  const decoded: Array<[number, number]> = [];
+  for (const item of raw) {
+    if (Array.isArray(item) && item.length >= 2) {
+      decoded.push([Number(item[0]) || 0, Number(item[1]) || 0]);
+    } else if (item && typeof item === 'object' && 'p1' in item && 'p2' in item) {
+      const obj = item as { p1: unknown; p2: unknown };
+      decoded.push([Number(obj.p1) || 0, Number(obj.p2) || 0]);
+    }
+  }
+  return decoded;
+}
+
+function decodeMatch(raw: CompactMatch): CompactMatch {
+  return {
+    ...raw,
+    sets: decodeSets(raw.sets),
+  };
+}
+
+function decodeCategoryDoc(raw: CategoryDoc): CategoryDoc {
+  const matches: Record<string, CompactMatch> = {};
+  for (const [id, m] of Object.entries(raw.matches ?? {})) {
+    matches[id] = decodeMatch(m);
+  }
+  return {
+    ...raw,
+    matches,
+  };
+}
+
+function decodeLiveMatchDoc(raw: LiveMatchDoc): LiveMatchDoc {
+  return {
+    ...raw,
+    sets: decodeSets(raw.sets),
+  };
+}
+
+function serializeMatchForFirestore(m: CompactMatch): Record<string, unknown> {
+  return stripUndefined({
+    ...m,
+    sets: encodeSets(m.sets),
+  } as unknown as Record<string, unknown>);
+}
+
 // ============================================================================
 // Public / Spectator Reads (Spark-optimized)
 // ============================================================================
@@ -92,7 +151,7 @@ export async function getCategoryDoc(
 ): Promise<CategoryDoc | null> {
   const db = requireDb();
   const snap = await getDoc(doc(db, 'tournaments', tournamentId, 'categories', categoryId));
-  return snap.exists() ? (snap.data() as CategoryDoc) : null;
+  return snap.exists() ? decodeCategoryDoc(snap.data() as CategoryDoc) : null;
 }
 
 const ACTIVE_LIVE_STATUSES = new Set<LiveMatchDoc['status']>(['called', 'live', 'paused']);
@@ -119,7 +178,7 @@ export function subscribeLiveMatches(
   return onSnapshot(
     q,
     (snap) => {
-      const docs = snap.docs.map((d) => d.data() as LiveMatchDoc);
+      const docs = snap.docs.map((d) => decodeLiveMatchDoc(d.data() as LiveMatchDoc));
       if (tournamentId) {
         onData(docs);
         return;
@@ -147,7 +206,7 @@ export function subscribeSingleLiveMatch(
   return onSnapshot(
     doc(db, 'tournaments', tournamentId, 'liveMatches', matchId),
     (snap) => {
-      onData(snap.exists() ? (snap.data() as LiveMatchDoc) : null);
+      onData(snap.exists() ? decodeLiveMatchDoc(snap.data() as LiveMatchDoc) : null);
     },
     (err) => onError?.(err)
   );
@@ -343,12 +402,10 @@ export async function removeCategoryEntry(
 
 function sanitizeMatches(
   matches: Record<string, CompactMatch>
-): Record<string, CompactMatch> {
-  const clean: Record<string, CompactMatch> = {};
+): Record<string, Record<string, unknown>> {
+  const clean: Record<string, Record<string, unknown>> = {};
   for (const [id, m] of Object.entries(matches)) {
-    clean[id] = stripUndefined(
-      m as unknown as Record<string, unknown>
-    ) as unknown as CompactMatch;
+    clean[id] = serializeMatchForFirestore(m);
   }
   return clean;
 }
@@ -429,7 +486,7 @@ export async function appendKnockoutMatches(
     updatedAt: now,
   };
   for (const [id, m] of Object.entries(koMatches)) {
-    patch[`matches.${id}`] = stripUndefined(m as unknown as Record<string, unknown>);
+    patch[`matches.${id}`] = serializeMatchForFirestore(m);
   }
   await updateDoc(doc(db, 'tournaments', tournamentId, 'categories', categoryId), patch);
   await syncCategorySummary(tournamentId, categoryId, (s) => ({
@@ -477,7 +534,10 @@ export async function startLiveMatch(
   };
 
   const batch = writeBatch(db);
-  batch.set(doc(db, 'tournaments', tournament.id, 'liveMatches', match.id), liveDoc);
+  batch.set(doc(db, 'tournaments', tournament.id, 'liveMatches', match.id), {
+    ...liveDoc,
+    sets: encodeSets(liveDoc.sets),
+  });
   batch.update(doc(db, 'tournaments', tournament.id, 'categories', category.id), {
     [`matches.${match.id}.status`]: initialStatus,
     [`matches.${match.id}.court`]: court,
@@ -502,8 +562,12 @@ export async function updateLiveMatchScore(
   >
 ): Promise<void> {
   const db = requireDb();
+  const cleanPatch = stripUndefined(patch as Record<string, unknown>);
+  if (patch.sets !== undefined) {
+    cleanPatch.sets = encodeSets(patch.sets);
+  }
   await updateDoc(doc(db, 'tournaments', tournamentId, 'liveMatches', matchId), {
-    ...stripUndefined(patch as Record<string, unknown>),
+    ...cleanPatch,
     updatedAt: Date.now(),
   });
 }
@@ -543,17 +607,17 @@ export async function completeMatch(
   const advancedMatches = advanceBracketWinner(allMatches, matchId, result.winnerId, now);
 
   const catPatch: UpdateData<DocumentData> = {
-    [`matches.${matchId}`]: updatedMatch,
+    [`matches.${matchId}`]: serializeMatchForFirestore(updatedMatch),
     updatedAt: now,
   };
   if (existing.nextMatchId && advancedMatches[existing.nextMatchId]) {
-    catPatch[`matches.${existing.nextMatchId}`] = stripUndefined(
-      advancedMatches[existing.nextMatchId] as unknown as Record<string, unknown>
+    catPatch[`matches.${existing.nextMatchId}`] = serializeMatchForFirestore(
+      advancedMatches[existing.nextMatchId]
     );
   }
   if (existing.loserNextMatchId && advancedMatches[existing.loserNextMatchId]) {
-    catPatch[`matches.${existing.loserNextMatchId}`] = stripUndefined(
-      advancedMatches[existing.loserNextMatchId] as unknown as Record<string, unknown>
+    catPatch[`matches.${existing.loserNextMatchId}`] = serializeMatchForFirestore(
+      advancedMatches[existing.loserNextMatchId]
     );
   }
 

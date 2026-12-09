@@ -338,10 +338,7 @@ export function CategoryManagePage() {
     }
   };
 
-  const handleLaunchScorer = async (
-    match: CompactMatch,
-    initialStatus: 'called' | 'live'
-  ) => {
+  const handleLaunchScorer = async (match: CompactMatch) => {
     if (!tournament || !category) return;
     const court =
       selectedCourtByMatch[match.id] ?? match.court ?? tournament.courts[0] ?? 'Court 1';
@@ -352,7 +349,7 @@ export function CategoryManagePage() {
     setBusy(true);
     setErrorMsg(null);
     try {
-      await startLiveMatch(tournament, category, match, court, initialStatus);
+      await startLiveMatch(tournament, category, match, court, 'live');
       navigate(`/host/score/${tournament.id}/${category.id}/${match.id}`);
     } catch (err) {
       setErrorMsg((err as Error).message || 'Failed to start live match.');
@@ -854,21 +851,10 @@ export function CategoryManagePage() {
                         ))}
                       </select>
 
-                      {!isActiveLive && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleLaunchScorer(m, 'called')}
-                          className="min-h-[38px] rounded-xl bg-sky-600 px-3 text-xs font-bold text-white"
-                        >
-                          Call
-                        </button>
-                      )}
-
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => handleLaunchScorer(m, 'live')}
+                        onClick={() => handleLaunchScorer(m)}
                         className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white"
                       >
                         <Play className="h-3.5 w-3.5" />

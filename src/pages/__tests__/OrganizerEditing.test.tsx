@@ -19,6 +19,7 @@ const serviceMocks = vi.hoisted(() => ({
   findUserByEmail: vi.fn(),
   commitCategoryDraw: vi.fn(),
   deleteCategoryDraw: vi.fn(),
+  startLiveMatch: vi.fn(),
   subscribeLiveMatches: vi.fn(() => vi.fn()),
 }));
 
@@ -39,7 +40,7 @@ vi.mock('../../services/tournamentService', () => ({
   commitCategoryDraw: serviceMocks.commitCategoryDraw,
   deleteCategoryDraw: serviceMocks.deleteCategoryDraw,
   removeCategoryEntry: vi.fn(),
-  startLiveMatch: vi.fn(),
+  startLiveMatch: serviceMocks.startLiveMatch,
   subscribeLiveMatches: serviceMocks.subscribeLiveMatches,
 }));
 
@@ -115,6 +116,7 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
     serviceMocks.updateCategoryConfig.mockResolvedValue(undefined);
     serviceMocks.commitCategoryDraw.mockResolvedValue(undefined);
     serviceMocks.deleteCategoryDraw.mockResolvedValue(undefined);
+    serviceMocks.startLiveMatch.mockResolvedValue(undefined);
   });
 
   it('allows editing tournament details and saving changes', async () => {
@@ -381,5 +383,61 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Join Category' })).toBeNull();
     expect(screen.queryByText(/Register for/)).toBeNull();
+  });
+
+  it('shows Start Live without a Call button and launches the scorer on click', async () => {
+    const categoryWithMatch: CategoryDoc = {
+      ...sampleCategory,
+      status: 'knockout',
+      matches: {
+        m1: {
+          id: 'm1',
+          stage: 'knockout',
+          round: 1,
+          roundLabel: 'Final',
+          slot: 1,
+          p1Id: 'p1',
+          p2Id: 'p2',
+          p1Name: 'Alice',
+          p2Name: 'Bob',
+          status: 'scheduled',
+          sets: [],
+          updatedAt: 1000,
+        },
+      },
+    };
+    serviceMocks.getCategoryDoc.mockResolvedValue(categoryWithMatch);
+
+    render(
+      <MemoryRouter initialEntries={['/host/tournament/t1/category/c1']}>
+        <Routes>
+          <Route
+            path="/host/tournament/:tournamentId/category/:categoryId"
+            element={<CategoryManagePage />}
+          />
+          <Route
+            path="/host/score/:tournamentId/:categoryId/:matchId"
+            element={<div>Live Scorer Route</div>}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Men's Singles")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Matches \(1\)/ }));
+
+    expect(screen.queryByRole('button', { name: 'Call' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Start Live' }));
+
+    await waitFor(() => {
+      expect(serviceMocks.startLiveMatch).toHaveBeenCalledWith(
+        sampleTournament,
+        categoryWithMatch,
+        categoryWithMatch.matches.m1,
+        'Court 1',
+        'live'
+      );
+    });
+    expect(await screen.findByText('Live Scorer Route')).toBeTruthy();
   });
 });
