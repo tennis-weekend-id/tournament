@@ -13,6 +13,7 @@ const firestoreMocks = vi.hoisted(() => ({
   getDocs: vi.fn(),
   updateDoc: vi.fn(),
   deleteField: vi.fn(() => ({ type: 'deleteField' })),
+  writeBatch: vi.fn(),
   onSnapshot: vi.fn(),
 }));
 
@@ -31,6 +32,7 @@ vi.mock('firebase/firestore', async () => {
     getDocs: firestoreMocks.getDocs,
     updateDoc: firestoreMocks.updateDoc,
     deleteField: firestoreMocks.deleteField,
+    writeBatch: firestoreMocks.writeBatch,
     onSnapshot: firestoreMocks.onSnapshot,
   };
 });
@@ -40,6 +42,8 @@ vi.mock('../../lib/firebase', () => ({
 }));
 
 import {
+  commitCategoryDraw,
+  deleteCategoryDraw,
   listPublicTournaments,
   subscribeLiveMatches,
   updateCategoryConfig,
@@ -260,6 +264,133 @@ describe('tournament and category editing service', () => {
             entryCount: 4,
           }),
         ],
+      })
+    );
+  });
+
+  it('commits category draw, strips undefined match fields, deletes stale live matches, and syncs summary', async () => {
+    const batch = {
+      update: vi.fn(),
+      delete: vi.fn(),
+      commit: vi.fn().mockResolvedValue(undefined),
+    };
+    firestoreMocks.writeBatch.mockReturnValue(batch);
+    firestoreMocks.getDocs.mockResolvedValue({
+      docs: [{ ref: { type: 'doc', path: ['tournaments', 't1', 'liveMatches', 'old_m1'] } }],
+    });
+    firestoreMocks.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        id: 't1',
+        categorySummaries: [
+          {
+            id: 'c1',
+            name: 'Singles',
+            division: 'mens_singles',
+            format: 'knockout',
+            scoringMode: 'point',
+            status: 'draft',
+            entryCount: 4,
+          },
+        ],
+      }),
+    });
+
+    await commitCategoryDraw('t1', 'c1', 'knockout', [], {
+      ko_r1_m1: {
+        id: 'ko_r1_m1',
+        stage: 'knockout',
+        round: 1,
+        roundLabel: 'Final',
+        slot: 1,
+        p1Id: 'p1',
+        p2Id: 'p2',
+        p1Name: 'Player 1',
+        p2Name: 'Player 2',
+        status: 'scheduled',
+        sets: [],
+        nextMatchId: undefined,
+        loserNextMatchId: undefined,
+        updatedAt: 1000,
+      },
+    });
+
+    expect(batch.update).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1', 'categories', 'c1'] },
+      expect.objectContaining({
+        status: 'knockout',
+        pools: [],
+        matches: {
+          ko_r1_m1: expect.not.objectContaining({
+            nextMatchId: undefined,
+            loserNextMatchId: undefined,
+          }),
+        },
+      })
+    );
+    const updatePayload = batch.update.mock.calls[0][1];
+    expect('nextMatchId' in updatePayload.matches.ko_r1_m1).toBe(false);
+    expect('loserNextMatchId' in updatePayload.matches.ko_r1_m1).toBe(false);
+    expect(batch.delete).toHaveBeenCalledWith({
+      type: 'doc',
+      path: ['tournaments', 't1', 'liveMatches', 'old_m1'],
+    });
+    expect(batch.commit).toHaveBeenCalledTimes(1);
+    expect(firestoreMocks.updateDoc).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1'] },
+      expect.objectContaining({
+        categorySummaries: [expect.objectContaining({ id: 'c1', status: 'knockout' })],
+      })
+    );
+  });
+
+  it('deletes category draw, clears pools/matches and live matches, and resets summary status', async () => {
+    const batch = {
+      update: vi.fn(),
+      delete: vi.fn(),
+      commit: vi.fn().mockResolvedValue(undefined),
+    };
+    firestoreMocks.writeBatch.mockReturnValue(batch);
+    firestoreMocks.getDocs.mockResolvedValue({
+      docs: [{ ref: { type: 'doc', path: ['tournaments', 't1', 'liveMatches', 'm1'] } }],
+    });
+    firestoreMocks.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        id: 't1',
+        categorySummaries: [
+          {
+            id: 'c1',
+            name: 'Singles',
+            division: 'mens_singles',
+            format: 'pool_knockout',
+            scoringMode: 'point',
+            status: 'pool',
+            entryCount: 4,
+          },
+        ],
+      }),
+    });
+
+    await deleteCategoryDraw('t1', 'c1', 'registration');
+
+    expect(batch.update).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1', 'categories', 'c1'] },
+      expect.objectContaining({
+        status: 'registration',
+        pools: [],
+        matches: {},
+      })
+    );
+    expect(batch.delete).toHaveBeenCalledWith({
+      type: 'doc',
+      path: ['tournaments', 't1', 'liveMatches', 'm1'],
+    });
+    expect(batch.commit).toHaveBeenCalledTimes(1);
+    expect(firestoreMocks.updateDoc).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1'] },
+      expect.objectContaining({
+        categorySummaries: [expect.objectContaining({ id: 'c1', status: 'registration' })],
       })
     );
   });

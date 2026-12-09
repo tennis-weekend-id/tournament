@@ -31,7 +31,8 @@ export function formatEntryDisplayName(entry: Pick<CategoryEntry, 'name' | 'part
  */
 export function randomizePools(entries: CategoryEntry[], poolCount: number): PoolGroup[] {
   const active = entries.filter((e) => e.status === 'approved');
-  const safePoolCount = Math.max(1, Math.min(poolCount, Math.max(1, active.length)));
+  const requestedPools = Number.isFinite(poolCount) ? Math.floor(poolCount) : 1;
+  const safePoolCount = Math.max(1, Math.min(requestedPools, Math.max(1, active.length)));
 
   const pools: PoolGroup[] = Array.from({ length: safePoolCount }, (_, idx) => ({
     id: `pool_${String.fromCharCode(65 + idx).toLowerCase()}`,

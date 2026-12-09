@@ -5,6 +5,7 @@ import {
   Check,
   Pencil,
   Play,
+  RotateCcw,
   Shuffle,
   Trash2,
   Trophy,
@@ -35,6 +36,7 @@ import {
   appendKnockoutMatches,
   approveRegistrationToCategory,
   commitCategoryDraw,
+  deleteCategoryDraw,
   getCategoryDoc,
   getTournament,
   listRegistrations,
@@ -46,6 +48,7 @@ import {
 import type {
   CategoryDoc,
   CategoryEntry,
+  CategoryStageStatus,
   CompactMatch,
   PoolGroup,
   RegistrationRequest,
@@ -84,6 +87,7 @@ export function CategoryManagePage() {
   );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [editingCategory, setEditingCategory] = useState(false);
 
   const loadAll = async () => {
@@ -131,6 +135,7 @@ export function CategoryManagePage() {
     if (!tournament || !category || !playerName.trim()) return;
     setBusy(true);
     setNotice(null);
+    setErrorMsg(null);
     try {
       const id = `e_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const parsedSeed = Number.parseInt(seedInput, 10);
@@ -154,6 +159,8 @@ export function CategoryManagePage() {
       setPartnerName('');
       setSeedInput('');
       setClubInput('');
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Failed to add player.');
     } finally {
       setBusy(false);
     }
@@ -161,17 +168,23 @@ export function CategoryManagePage() {
 
   const handleRemoveEntry = async (entryId: string) => {
     if (!tournament || !category) return;
+    setErrorMsg(null);
     const nextEntries = { ...category.entries };
     delete nextEntries[entryId];
     const remaining = Object.values(nextEntries).filter(
       (e) => e.status === 'approved'
     ).length;
-    await removeCategoryEntry(tournament.id, category.id, entryId, remaining);
-    setCategory({ ...category, entries: nextEntries });
+    try {
+      await removeCategoryEntry(tournament.id, category.id, entryId, remaining);
+      setCategory({ ...category, entries: nextEntries });
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Failed to remove player.');
+    }
   };
 
   const handleApproveReg = async (reg: RegistrationRequest) => {
     if (!tournament || !category) return;
+    setErrorMsg(null);
     const entryId = `u_${reg.uid}`;
     const newEntry: CategoryEntry = {
       id: entryId,
@@ -184,41 +197,52 @@ export function CategoryManagePage() {
     };
     const count =
       Object.values(category.entries).filter((e) => e.status === 'approved').length + 1;
-    await approveRegistrationToCategory(
-      tournament.id,
-      category.id,
-      reg,
-      newEntry,
-      count
-    );
-    setRegistrations((prev) =>
-      prev.map((r) => (r.id === reg.id ? { ...r, status: 'approved' } : r))
-    );
-    setCategory({
-      ...category,
-      entries: { ...category.entries, [newEntry.id]: newEntry },
-    });
+    try {
+      await approveRegistrationToCategory(
+        tournament.id,
+        category.id,
+        reg,
+        newEntry,
+        count
+      );
+      setRegistrations((prev) =>
+        prev.map((r) => (r.id === reg.id ? { ...r, status: 'approved' } : r))
+      );
+      setCategory({
+        ...category,
+        entries: { ...category.entries, [newEntry.id]: newEntry },
+      });
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Failed to approve registration.');
+    }
   };
 
   const handleRejectReg = async (reg: RegistrationRequest) => {
     if (!tournament) return;
-    await rejectRegistration(tournament.id, reg.id);
-    setRegistrations((prev) =>
-      prev.map((r) => (r.id === reg.id ? { ...r, status: 'rejected' } : r))
-    );
+    setErrorMsg(null);
+    try {
+      await rejectRegistration(tournament.id, reg.id);
+      setRegistrations((prev) =>
+        prev.map((r) => (r.id === reg.id ? { ...r, status: 'rejected' } : r))
+      );
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Failed to reject registration.');
+    }
   };
 
-  const handlePreviewRandomize = () => {
-    if (!category) return;
+  const generateDrawPreview = (): boolean => {
+    if (!category) return false;
     const active = entries.filter((e) => e.status === 'approved');
     if (active.length < 2) {
-      setNotice('Add at least 2 players before generating a draw.');
-      return;
+      setErrorMsg('Add at least 2 players before generating a draw.');
+      return false;
     }
-    setNotice(null);
+    setErrorMsg(null);
 
     if (category.config.format === 'pool_knockout') {
-      const pools = randomizePools(active, poolCountEdit);
+      const safePoolCount =
+        Number.isFinite(poolCountEdit) && poolCountEdit > 0 ? Math.floor(poolCountEdit) : 1;
+      const pools = randomizePools(active, safePoolCount);
       const matchMap: Record<string, CompactMatch> = {};
       for (const pool of pools) {
         for (const m of generatePoolSchedule(pool, category.entries)) {
@@ -235,11 +259,35 @@ export function CategoryManagePage() {
       setPreviewPools([]);
       setPreviewMatches(ko);
     }
+    return true;
   };
+
+  const handlePreviewRandomize = () => {
+    setNotice(null);
+    generateDrawPreview();
+  };
+
+  const hasPublishedDraw =
+    Boolean(category) &&
+    (category!.pools.length > 0 || matchesList.length > 0);
+  const hasStartedMatches = matchesList.some(
+    (m) => Boolean(m.p1Id && m.p2Id) && m.status !== 'scheduled'
+  );
 
   const handleCommitDraw = async () => {
     if (!tournament || !category || !previewMatches) return;
+    if (
+      hasPublishedDraw &&
+      hasStartedMatches &&
+      !window.confirm(
+        'Some matches in the existing draw have already started or completed. Publishing this new draw will replace all existing matches and scores. Continue?'
+      )
+    ) {
+      return;
+    }
     setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
     try {
       const nextStatus =
         category.config.format === 'pool_knockout' ? 'pool' : 'knockout';
@@ -258,8 +306,57 @@ export function CategoryManagePage() {
       });
       setPreviewPools(null);
       setPreviewMatches(null);
+      setSelectedCourtByMatch({});
       setTab('matches');
       setNotice('Draw published! You can now assign courts and start live scoring.');
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Failed to publish draw.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const performDeleteDraw = async (redoAfterDelete: boolean) => {
+    if (!tournament || !category) return;
+    const confirmMsg = hasStartedMatches
+      ? 'Some matches have already started or completed. Deleting this draw will remove all matches, scores, and active live courts. Continue?'
+      : 'Delete the published draw? All pools and scheduled matches for this category will be removed.';
+    if (!window.confirm(confirmMsg)) {
+      return;
+    }
+
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const nextStatus: CategoryStageStatus =
+        tournament.status === 'registration' ? 'registration' : 'draft';
+      await deleteCategoryDraw(tournament.id, category.id, nextStatus);
+      setCategory({
+        ...category,
+        status: nextStatus,
+        pools: [],
+        matches: {},
+      });
+      setSelectedCourtByMatch({});
+      setPreviewPools(null);
+      setPreviewMatches(null);
+
+      if (redoAfterDelete) {
+        setTab('draw');
+        if (generateDrawPreview()) {
+          setNotice(
+            'Previous draw deleted and new draw preview generated. Review and click Publish Draw.'
+          );
+        } else {
+          setNotice('Previous draw deleted.');
+        }
+      } else {
+        setTab('draw');
+        setNotice('Draw deleted. You can now edit players or generate a new draw.');
+      }
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Failed to delete draw.');
     } finally {
       setBusy(false);
     }
@@ -268,6 +365,8 @@ export function CategoryManagePage() {
   const handleAdvancePoolsToKnockout = async () => {
     if (!tournament || !category || category.pools.length === 0) return;
     setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
     try {
       const standingsByPool: Record<string, ReturnType<typeof calculatePoolStandings>> =
         {};
@@ -291,6 +390,8 @@ export function CategoryManagePage() {
         matches: { ...category.matches, ...ko },
       });
       setNotice('Knockout bracket generated from current pool standings!');
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Failed to build knockout bracket.');
     } finally {
       setBusy(false);
     }
@@ -308,9 +409,12 @@ export function CategoryManagePage() {
       return;
     }
     setBusy(true);
+    setErrorMsg(null);
     try {
       await startLiveMatch(tournament, category, match, court, initialStatus);
       navigate(`/host/score/${tournament.id}/${category.id}/${match.id}`);
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Failed to start live match.');
     } finally {
       setBusy(false);
     }
@@ -320,6 +424,7 @@ export function CategoryManagePage() {
     if (!tournament || !category) return;
     setBusy(true);
     setNotice(null);
+    setErrorMsg(null);
     try {
       const nextStatus = values.status ?? category.status;
       await updateCategoryConfig(
@@ -341,7 +446,7 @@ export function CategoryManagePage() {
       setEditingCategory(false);
       setNotice('Category settings updated.');
     } catch (err) {
-      setNotice((err as Error).message);
+      setErrorMsg((err as Error).message || 'Failed to update category.');
     } finally {
       setBusy(false);
     }
@@ -424,6 +529,15 @@ export function CategoryManagePage() {
           </button>
         ))}
       </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-300"
+        >
+          {errorMsg}
+        </div>
+      )}
 
       {notice && (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -591,28 +705,46 @@ export function CategoryManagePage() {
 
             <button
               type="button"
+              disabled={busy}
               onClick={handlePreviewRandomize}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-xs font-bold text-white dark:bg-emerald-600"
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-xs font-bold text-white disabled:opacity-50 dark:bg-emerald-600"
             >
               <Shuffle className="h-4 w-4" />
-              {previewMatches ? 'Re-Shuffle Preview' : 'Randomize Draw Preview'}
+              {previewMatches
+                ? 'Re-Shuffle Preview'
+                : hasPublishedDraw
+                  ? 'Generate New Draw Preview'
+                  : 'Randomize Draw Preview'}
             </button>
           </div>
 
           {previewMatches && (
             <div className="space-y-3 rounded-2xl border border-emerald-300 bg-emerald-50/30 p-4 dark:border-emerald-800 dark:bg-emerald-950/20">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-emerald-800 uppercase dark:text-emerald-300">
                   Preview (Not Published Yet)
                 </span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleCommitDraw}
-                  className="min-h-[38px] rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white"
-                >
-                  {busy ? 'Saving...' : 'Publish Draw'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setPreviewPools(null);
+                      setPreviewMatches(null);
+                    }}
+                    className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleCommitDraw}
+                    className="min-h-[38px] rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    {busy ? 'Saving...' : 'Publish Draw'}
+                  </button>
+                </div>
               </div>
 
               {previewPools && previewPools.length > 0 ? (
@@ -626,6 +758,57 @@ export function CategoryManagePage() {
                 ))
               ) : (
                 <BracketView matches={Object.values(previewMatches)} />
+              )}
+            </div>
+          )}
+
+          {hasPublishedDraw && (
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-slate-200">
+                    Published Draw
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {category.pools.length > 0 ? `${category.pools.length} pools · ` : ''}
+                    {matchesList.length} matches
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => performDeleteDraw(true)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Redo Draw
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => performDeleteDraw(false)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Draw
+                  </button>
+                </div>
+              </div>
+
+              {!previewMatches && (
+                <div className="space-y-3 pt-1">
+                  {category.pools.length > 0 &&
+                    category.pools.map((p) => (
+                      <PoolTable
+                        key={p.id}
+                        poolName={p.name}
+                        rows={calculatePoolStandings(p, category.entries, matchesList)}
+                        advanceCount={category.config.advancePerPool}
+                      />
+                    ))}
+                  {hasKnockoutAlready && <BracketView matches={matchesList} />}
+                </div>
               )}
             </div>
           )}
@@ -665,7 +848,33 @@ export function CategoryManagePage() {
               Generate a draw in the Draw / Pools tab first.
             </div>
           ) : (
-            matchesList.map((m) => {
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  {matchesList.length} matches in draw
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => performDeleteDraw(true)}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Redo Draw
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => performDeleteDraw(false)}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Draw
+                  </button>
+                </div>
+              </div>
+              {matchesList.map((m) => {
               const readyToPlay = Boolean(m.p1Id && m.p2Id);
               const isFinished =
                 m.status === 'completed' ||
@@ -746,7 +955,8 @@ export function CategoryManagePage() {
                   )}
                 </div>
               );
-            })
+            })}
+            </>
           )}
         </div>
       )}

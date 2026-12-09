@@ -12,6 +12,8 @@ const serviceMocks = vi.hoisted(() => ({
   createCategory: vi.fn(),
   deleteTournament: vi.fn(),
   findUserByEmail: vi.fn(),
+  commitCategoryDraw: vi.fn(),
+  deleteCategoryDraw: vi.fn(),
 }));
 
 vi.mock('../../contexts/AuthContext', () => ({
@@ -34,7 +36,8 @@ vi.mock('../../services/tournamentService', () => ({
   addOrUpdateCategoryEntry: vi.fn(),
   appendKnockoutMatches: vi.fn(),
   approveRegistrationToCategory: vi.fn(),
-  commitCategoryDraw: vi.fn(),
+  commitCategoryDraw: serviceMocks.commitCategoryDraw,
+  deleteCategoryDraw: serviceMocks.deleteCategoryDraw,
   rejectRegistration: vi.fn(),
   removeCategoryEntry: vi.fn(),
   startLiveMatch: vi.fn(),
@@ -107,6 +110,8 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
     serviceMocks.listRegistrations.mockResolvedValue([]);
     serviceMocks.updateTournament.mockResolvedValue(undefined);
     serviceMocks.updateCategoryConfig.mockResolvedValue(undefined);
+    serviceMocks.commitCategoryDraw.mockResolvedValue(undefined);
+    serviceMocks.deleteCategoryDraw.mockResolvedValue(undefined);
   });
 
   it('allows editing tournament details and saving changes', async () => {
@@ -231,5 +236,84 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
     });
 
     expect(await screen.findByText('Open Singles Elite')).toBeTruthy();
+  });
+
+  it('publishes a knockout draw, shows errors on failure, and supports deleting and redoing the draw', async () => {
+    const knockoutCategory: CategoryDoc = {
+      ...sampleCategory,
+      config: {
+        ...sampleCategory.config,
+        format: 'knockout',
+        poolCount: 0,
+        advancePerPool: 0,
+        thirdPlaceMatch: false,
+      },
+      entries: {
+        p1: { id: 'p1', name: 'Alice', status: 'approved', createdAt: 1 },
+        p2: { id: 'p2', name: 'Bob', status: 'approved', createdAt: 2 },
+        p3: { id: 'p3', name: 'Cara', status: 'approved', createdAt: 3 },
+        p4: { id: 'p4', name: 'Dan', status: 'approved', createdAt: 4 },
+      },
+    };
+    serviceMocks.getCategoryDoc.mockResolvedValue(knockoutCategory);
+    serviceMocks.commitCategoryDraw.mockRejectedValueOnce(new Error('Permission denied'));
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    render(
+      <MemoryRouter initialEntries={['/host/tournament/t1/category/c1']}>
+        <Routes>
+          <Route
+            path="/host/tournament/:tournamentId/category/:categoryId"
+            element={<CategoryManagePage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Men's Singles")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Draw / Pools' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Randomize Draw Preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Publish Draw' }));
+
+    const alertEl = await screen.findByRole('alert');
+    expect(alertEl.textContent).toContain('Permission denied');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Publish Draw' }));
+
+    await waitFor(() => {
+      expect(serviceMocks.commitCategoryDraw).toHaveBeenCalledTimes(2);
+    });
+    expect(
+      await screen.findByText('Draw published! You can now assign courts and start live scoring.')
+    ).toBeTruthy();
+    expect(screen.getByText('3 matches in draw')).toBeTruthy();
+
+    // Redo Draw deletes existing draw and opens a fresh preview
+    fireEvent.click(screen.getByRole('button', { name: 'Redo Draw' }));
+    await waitFor(() => {
+      expect(serviceMocks.deleteCategoryDraw).toHaveBeenCalledWith(
+        't1',
+        'c1',
+        'registration'
+      );
+    });
+    expect(await screen.findByText('Preview (Not Published Yet)')).toBeTruthy();
+
+    // Publish again, then Delete Draw completely
+    fireEvent.click(screen.getByRole('button', { name: 'Publish Draw' }));
+    expect(await screen.findByText('3 matches in draw')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Draw' }));
+    await waitFor(() => {
+      expect(serviceMocks.deleteCategoryDraw).toHaveBeenCalledTimes(2);
+    });
+    expect(
+      await screen.findByText('Draw deleted. You can now edit players or generate a new draw.')
+    ).toBeTruthy();
+    expect(screen.queryByText('Published Draw')).toBeNull();
+
+    confirmSpy.mockRestore();
   });
 });

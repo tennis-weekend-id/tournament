@@ -77,10 +77,13 @@ function buildEliminationTree(
         p2Name: 'TBD',
         status: 'scheduled',
         sets: [],
-        nextMatchId,
-        nextMatchSlot,
-        loserNextMatchId: isSemifinal ? 'ko_3rd' : undefined,
-        loserNextMatchSlot: isSemifinal ? (s === 1 ? 1 : 2) : undefined,
+        ...(nextMatchId ? { nextMatchId, nextMatchSlot } : {}),
+        ...(isSemifinal
+          ? {
+              loserNextMatchId: 'ko_3rd',
+              loserNextMatchSlot: (s === 1 ? 1 : 2) as 1 | 2,
+            }
+          : {}),
         updatedAt: now,
       };
     }

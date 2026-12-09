@@ -122,4 +122,15 @@ describe('poolGenerator, standings & bracketGenerator', () => {
     expect(ko['ko_r1_m2'].p2Id).toBe('a2');
     expect(ko['ko_3rd']).toBeDefined();
   });
+
+  it('omits undefined fields on generated direct knockout matches for Firestore compatibility', () => {
+    const entries = makeEntries(4, 2);
+    const bracket = generateDirectKnockoutBracket(entries, false);
+
+    for (const match of Object.values(bracket)) {
+      for (const [key, value] of Object.entries(match)) {
+        expect(value, `${match.id}.${key} should not be undefined`).not.toBeUndefined();
+      }
+    }
+  });
 });

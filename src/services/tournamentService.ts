@@ -439,6 +439,35 @@ export async function rejectRegistration(
   });
 }
 
+function sanitizeMatches(
+  matches: Record<string, CompactMatch>
+): Record<string, CompactMatch> {
+  const clean: Record<string, CompactMatch> = {};
+  for (const [id, m] of Object.entries(matches)) {
+    clean[id] = stripUndefined(
+      m as unknown as Record<string, unknown>
+    ) as unknown as CompactMatch;
+  }
+  return clean;
+}
+
+async function queueDeleteCategoryLiveMatches(
+  tournamentId: string,
+  categoryId: string,
+  batch: ReturnType<typeof writeBatch>
+): Promise<void> {
+  const db = requireDb();
+  const liveSnap = await getDocs(
+    query(
+      collection(db, 'tournaments', tournamentId, 'liveMatches'),
+      where('categoryId', '==', categoryId)
+    )
+  );
+  for (const d of liveSnap.docs) {
+    batch.delete(d.ref);
+  }
+}
+
 export async function commitCategoryDraw(
   tournamentId: string,
   categoryId: string,
@@ -448,15 +477,41 @@ export async function commitCategoryDraw(
 ): Promise<void> {
   const db = requireDb();
   const now = Date.now();
-  await updateDoc(doc(db, 'tournaments', tournamentId, 'categories', categoryId), {
+  const cleanMatches = sanitizeMatches(matches);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'tournaments', tournamentId, 'categories', categoryId), {
     status,
     pools,
-    matches,
+    matches: cleanMatches,
     updatedAt: now,
   });
+  await queueDeleteCategoryLiveMatches(tournamentId, categoryId, batch);
+  await batch.commit();
   await syncCategorySummary(tournamentId, categoryId, (s) => ({
     ...s,
     status,
+  }));
+}
+
+export async function deleteCategoryDraw(
+  tournamentId: string,
+  categoryId: string,
+  nextStatus: CategoryStageStatus
+): Promise<void> {
+  const db = requireDb();
+  const now = Date.now();
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'tournaments', tournamentId, 'categories', categoryId), {
+    status: nextStatus,
+    pools: [],
+    matches: {},
+    updatedAt: now,
+  });
+  await queueDeleteCategoryLiveMatches(tournamentId, categoryId, batch);
+  await batch.commit();
+  await syncCategorySummary(tournamentId, categoryId, (s) => ({
+    ...s,
+    status: nextStatus,
   }));
 }
 
