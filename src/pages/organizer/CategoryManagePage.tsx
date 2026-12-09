@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  Check,
   Pencil,
   Play,
   RotateCcw,
@@ -19,6 +18,7 @@ import {
   CategoryForm,
   type CategoryFormValues,
 } from '../../components/organizer/CategoryForm';
+import { useAuth } from '../../contexts/AuthContext';
 import { isDoublesDivision } from '../../lib/sports/sportRegistry';
 import {
   generateDirectKnockoutBracket,
@@ -34,13 +34,10 @@ import { formatScoreSummary } from '../../lib/tournament/tennisScoring';
 import {
   addOrUpdateCategoryEntry,
   appendKnockoutMatches,
-  approveRegistrationToCategory,
   commitCategoryDraw,
   deleteCategoryDraw,
   getCategoryDoc,
   getTournament,
-  listRegistrations,
-  rejectRegistration,
   removeCategoryEntry,
   startLiveMatch,
   updateCategoryConfig,
@@ -51,7 +48,6 @@ import type {
   CategoryStageStatus,
   CompactMatch,
   PoolGroup,
-  RegistrationRequest,
   Tournament,
 } from '../../types/tournament';
 
@@ -63,10 +59,10 @@ export function CategoryManagePage() {
     categoryId: string;
   }>();
   const navigate = useNavigate();
+  const { firebaseUser, isAdmin } = useAuth();
 
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [category, setCategory] = useState<CategoryDoc | null>(null);
-  const [registrations, setRegistrations] = useState<RegistrationRequest[]>([]);
   const [tab, setTab] = useState<ManageTab>('players');
   const [loading, setLoading] = useState(true);
 
@@ -93,14 +89,12 @@ export function CategoryManagePage() {
   const loadAll = async () => {
     if (!tournamentId || !categoryId) return;
     setLoading(true);
-    const [t, c, regs] = await Promise.all([
+    const [t, c] = await Promise.all([
       getTournament(tournamentId),
       getCategoryDoc(tournamentId, categoryId),
-      listRegistrations(tournamentId, categoryId),
     ]);
     setTournament(t);
     setCategory(c);
-    setRegistrations(regs);
     if (c?.config.poolCount) setPoolCountEdit(c.config.poolCount);
     setLoading(false);
   };
@@ -115,11 +109,6 @@ export function CategoryManagePage() {
         (a, b) => (a.seed ?? 999) - (b.seed ?? 999) || a.name.localeCompare(b.name)
       ),
     [category]
-  );
-
-  const pendingRegs = useMemo(
-    () => registrations.filter((r) => r.status === 'pending'),
-    [registrations]
   );
 
   const matchesList = useMemo(
@@ -179,54 +168,6 @@ export function CategoryManagePage() {
       setCategory({ ...category, entries: nextEntries });
     } catch (err) {
       setErrorMsg((err as Error).message || 'Failed to remove player.');
-    }
-  };
-
-  const handleApproveReg = async (reg: RegistrationRequest) => {
-    if (!tournament || !category) return;
-    setErrorMsg(null);
-    const entryId = `u_${reg.uid}`;
-    const newEntry: CategoryEntry = {
-      id: entryId,
-      uid: reg.uid,
-      name: reg.displayName,
-      partnerName: reg.partnerName,
-      club: reg.club,
-      status: 'approved',
-      createdAt: Date.now(),
-    };
-    const count =
-      Object.values(category.entries).filter((e) => e.status === 'approved').length + 1;
-    try {
-      await approveRegistrationToCategory(
-        tournament.id,
-        category.id,
-        reg,
-        newEntry,
-        count
-      );
-      setRegistrations((prev) =>
-        prev.map((r) => (r.id === reg.id ? { ...r, status: 'approved' } : r))
-      );
-      setCategory({
-        ...category,
-        entries: { ...category.entries, [newEntry.id]: newEntry },
-      });
-    } catch (err) {
-      setErrorMsg((err as Error).message || 'Failed to approve registration.');
-    }
-  };
-
-  const handleRejectReg = async (reg: RegistrationRequest) => {
-    if (!tournament) return;
-    setErrorMsg(null);
-    try {
-      await rejectRegistration(tournament.id, reg.id);
-      setRegistrations((prev) =>
-        prev.map((r) => (r.id === reg.id ? { ...r, status: 'rejected' } : r))
-      );
-    } catch (err) {
-      setErrorMsg((err as Error).message || 'Failed to reject registration.');
     }
   };
 
@@ -456,6 +397,28 @@ export function CategoryManagePage() {
     return <div className="h-40 animate-pulse rounded-2xl bg-white dark:bg-slate-900" />;
   }
 
+  const canManage =
+    isAdmin ||
+    (Boolean(firebaseUser?.uid) &&
+      (tournament.ownerId === firebaseUser?.uid ||
+        tournament.organizerIds.includes(firebaseUser?.uid ?? '')));
+
+  if (!canManage) {
+    return (
+      <div className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center dark:border-rose-800/70 dark:bg-rose-950/50">
+        <p className="text-sm font-bold text-rose-800 dark:text-rose-300">
+          You can only manage categories in tournaments you created or co-host.
+        </p>
+        <Link
+          to="/host"
+          className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to Host Studio
+        </Link>
+      </div>
+    );
+  }
+
   const hasKnockoutAlready = matchesList.some((m) => m.stage === 'knockout');
 
   return (
@@ -548,53 +511,13 @@ export function CategoryManagePage() {
       {/* PLAYERS TAB */}
       {tab === 'players' && (
         <div className="space-y-4">
-          {pendingRegs.length > 0 && (
-            <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50/50 p-4 dark:border-amber-700/80 dark:bg-amber-950/30">
-              <h2 className="text-xs font-bold text-amber-900 uppercase dark:text-amber-300">
-                Pending Self-Registrations ({pendingRegs.length})
-              </h2>
-              {pendingRegs.map((reg) => (
-                <div
-                  key={reg.id}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-white p-3 text-xs dark:bg-slate-900"
-                >
-                  <div>
-                    <div className="font-bold">
-                      {reg.displayName}
-                      {reg.partnerName ? ` / ${reg.partnerName}` : ''}
-                    </div>
-                    {reg.club && <div className="text-slate-400">{reg.club}</div>}
-                  </div>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleApproveReg(reg)}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white"
-                      title="Approve"
-                    >
-                      <Check className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRejectReg(reg)}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-rose-600 text-white"
-                      title="Reject"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
           <form
             onSubmit={handleAddManualPlayer}
             className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="flex items-center gap-1.5 text-xs font-bold">
               <UserPlus className="h-4 w-4 text-emerald-600" />
-              Add Player / Walk-in Entry
+              Add Participant
             </div>
             <input
               type="text"

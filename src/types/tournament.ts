@@ -172,19 +172,6 @@ export interface LiveMatchDoc {
   updatedAt: number;
 }
 
-export interface RegistrationRequest {
-  id: string;
-  tournamentId: string;
-  categoryId: string;
-  uid: string;
-  displayName: string;
-  partnerName?: string;
-  club?: string;
-  note?: string;
-  status: 'pending' | 'approved' | 'rejected';
-  createdAt: number;
-}
-
 export interface PoolStandingRow {
   entryId: string;
   name: string;

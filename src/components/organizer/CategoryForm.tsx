@@ -14,7 +14,7 @@ import type {
 
 const CATEGORY_STATUS_OPTIONS: Array<{ value: CategoryStageStatus; label: string }> = [
   { value: 'draft', label: 'Draft' },
-  { value: 'registration', label: 'Open Registration' },
+  { value: 'registration', label: 'Upcoming / Roster Setup' },
   { value: 'pool', label: 'Pool Stage' },
   { value: 'knockout', label: 'Knockout Stage' },
   { value: 'completed', label: 'Completed' },

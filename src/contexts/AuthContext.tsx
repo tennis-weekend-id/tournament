@@ -152,12 +152,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await signInWithEmailAndPassword(requireAuth(), email.trim(), password);
       },
       signUpEmail: async (email, password, displayName) => {
+        const trimmedName = displayName.trim();
         const cred = await createUserWithEmailAndPassword(
           requireAuth(),
           email.trim(),
           password
         );
-        await updateProfile(cred.user, { displayName: displayName.trim() });
+        await updateProfile(cred.user, { displayName: trimmedName });
+        if (db && trimmedName) {
+          const now = Date.now();
+          await setDoc(
+            doc(db, 'users', cred.user.uid),
+            {
+              uid: cred.user.uid,
+              email: (cred.user.email ?? email.trim()).toLowerCase(),
+              displayName: trimmedName,
+              role: 'user',
+              createdAt: now,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        }
         await sendEmailVerification(cred.user);
         await loadProfile(cred.user);
       },

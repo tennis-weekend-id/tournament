@@ -29,7 +29,6 @@ import type {
   CompactMatch,
   LiveMatchDoc,
   PoolGroup,
-  RegistrationRequest,
   Tournament,
   UserProfile,
   UserRole,
@@ -152,69 +151,6 @@ export function subscribeSingleLiveMatch(
     },
     (err) => onError?.(err)
   );
-}
-
-// ============================================================================
-// Participant Self-Registration
-// ============================================================================
-
-export async function getMyRegistrationsForTournament(
-  tournamentId: string,
-  uid: string
-): Promise<RegistrationRequest[]> {
-  const db = requireDb();
-  const q = query(
-    collection(db, 'tournaments', tournamentId, 'registrations'),
-    where('uid', '==', uid)
-  );
-  const snap = await getDocs(q);
-  return snap.docs.map((d) => d.data() as RegistrationRequest);
-}
-
-export async function submitRegistration(
-  tournamentId: string,
-  categoryId: string,
-  uid: string,
-  payload: { displayName: string; partnerName?: string; club?: string; note?: string }
-): Promise<RegistrationRequest> {
-  const db = requireDb();
-  const id = `${uid}_${categoryId}`;
-  const req: RegistrationRequest = stripUndefined({
-    id,
-    tournamentId,
-    categoryId,
-    uid,
-    displayName: payload.displayName.trim(),
-    partnerName: payload.partnerName?.trim() || undefined,
-    club: payload.club?.trim() || undefined,
-    note: payload.note?.trim() || undefined,
-    status: 'pending' as const,
-    createdAt: Date.now(),
-  });
-  await setDoc(doc(db, 'tournaments', tournamentId, 'registrations', id), req);
-  return req;
-}
-
-export async function withdrawRegistration(
-  tournamentId: string,
-  categoryId: string,
-  uid: string
-): Promise<void> {
-  const db = requireDb();
-  await deleteDoc(doc(db, 'tournaments', tournamentId, 'registrations', `${uid}_${categoryId}`));
-}
-
-export async function listRegistrations(
-  tournamentId: string,
-  categoryId?: string
-): Promise<RegistrationRequest[]> {
-  const db = requireDb();
-  const col = collection(db, 'tournaments', tournamentId, 'registrations');
-  const q = categoryId ? query(col, where('categoryId', '==', categoryId)) : query(col);
-  const snap = await getDocs(q);
-  return snap.docs
-    .map((d) => d.data() as RegistrationRequest)
-    .sort((a, b) => b.createdAt - a.createdAt);
 }
 
 // ============================================================================
@@ -403,40 +339,6 @@ export async function removeCategoryEntry(
     ...s,
     entryCount: remainingApprovedCount,
   }));
-}
-
-export async function approveRegistrationToCategory(
-  tournamentId: string,
-  categoryId: string,
-  reg: RegistrationRequest,
-  newEntry: CategoryEntry,
-  totalApprovedCount: number
-): Promise<void> {
-  const db = requireDb();
-  const now = Date.now();
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'tournaments', tournamentId, 'registrations', reg.id), {
-    status: 'approved',
-  });
-  batch.update(doc(db, 'tournaments', tournamentId, 'categories', categoryId), {
-    [`entries.${newEntry.id}`]: stripUndefined(newEntry as unknown as Record<string, unknown>),
-    updatedAt: now,
-  });
-  await batch.commit();
-  await syncCategorySummary(tournamentId, categoryId, (s) => ({
-    ...s,
-    entryCount: totalApprovedCount,
-  }));
-}
-
-export async function rejectRegistration(
-  tournamentId: string,
-  registrationId: string
-): Promise<void> {
-  const db = requireDb();
-  await updateDoc(doc(db, 'tournaments', tournamentId, 'registrations', registrationId), {
-    status: 'rejected',
-  });
 }
 
 function sanitizeMatches(

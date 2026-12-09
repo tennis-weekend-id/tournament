@@ -1,6 +1,5 @@
 import { NavLink, Link } from 'react-router-dom';
 import {
-  CalendarDays,
   Laptop,
   LogIn,
   Moon,
@@ -13,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
+import { BrandLogo } from '../common/BrandLogo';
 import type { ReactNode } from 'react';
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -24,7 +24,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navItems = [
     { to: '/', label: 'Live', icon: Radio, end: true },
     { to: '/tournaments', label: 'Events', icon: Trophy },
-    { to: '/my-matches', label: 'Matches', icon: CalendarDays },
     ...(isOrganizer ? [{ to: '/host', label: 'Host', icon: Wrench }] : []),
     ...(isAdmin ? [{ to: '/admin', label: 'Admin', icon: ShieldCheck }] : []),
   ];
@@ -35,11 +34,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-slate-50/90 backdrop-blur-md pt-safe dark:border-slate-800/80 dark:bg-slate-950/90">
         <div className="mx-auto flex max-w-lg items-center justify-between gap-2 px-4 py-2.5">
           <Link to="/" className="flex items-center gap-2.5">
-            <img
-              src="./icons/icon.svg"
-              alt="Tournament"
-              className="h-9 w-9 rounded-xl shadow-xs"
-            />
+            <BrandLogo size="sm" />
             <div className="leading-tight">
               <div className="text-sm font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
                 Tournament

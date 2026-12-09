@@ -1,12 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Calendar,
-  CheckCircle2,
   MapPin,
   RefreshCw,
-  UserPlus,
 } from 'lucide-react';
 import { BracketView } from '../components/common/BracketView';
 import { LiveMatchCard } from '../components/common/LiveMatchCard';
@@ -18,22 +16,17 @@ import {
 } from '../components/common/StatusPill';
 import { useAuth } from '../contexts/AuthContext';
 import { useVisibilityPause } from '../hooks/useVisibilityPause';
-import { DIVISION_LABELS, isDoublesDivision } from '../lib/sports/sportRegistry';
 import { formatEntryDisplayName } from '../lib/tournament/poolGenerator';
 import { calculatePoolStandings } from '../lib/tournament/standings';
 import { formatScoreSummary } from '../lib/tournament/tennisScoring';
 import {
   getCategoryDoc,
-  getMyRegistrationsForTournament,
   getTournament,
-  submitRegistration,
   subscribeLiveMatches,
-  withdrawRegistration,
 } from '../services/tournamentService';
 import type {
   CategoryDoc,
   LiveMatchDoc,
-  RegistrationRequest,
   Tournament,
 } from '../types/tournament';
 
@@ -42,7 +35,7 @@ type DetailTab = 'live' | 'pools' | 'bracket' | 'results' | 'players';
 export function TournamentDetailPage() {
   const { tournamentId } = useParams<{ tournamentId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { firebaseUser, profile, isOrganizer } = useAuth();
+  const { firebaseUser, isAdmin, isOrganizer } = useAuth();
   const { isActive, resume } = useVisibilityPause();
 
   const [tournament, setTournament] = useState<Tournament | null>(null);
@@ -51,16 +44,9 @@ export function TournamentDetailPage() {
   );
   const [category, setCategory] = useState<CategoryDoc | null>(null);
   const [liveMatches, setLiveMatches] = useState<LiveMatchDoc[]>([]);
-  const [myRegs, setMyRegs] = useState<RegistrationRequest[]>([]);
   const [tab, setTab] = useState<DetailTab>('live');
   const [loading, setLoading] = useState(true);
   const [catLoading, setCatLoading] = useState(false);
-
-  // Registration form state
-  const [regPartner, setRegPartner] = useState('');
-  const [regClub, setRegClub] = useState('');
-  const [regBusy, setRegBusy] = useState(false);
-  const [regMsg, setRegMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!tournamentId) return;
@@ -100,14 +86,6 @@ export function TournamentDetailPage() {
     if (!tournamentId || !selectedCatId) return;
     loadCategory(tournamentId, selectedCatId);
   }, [tournamentId, selectedCatId]);
-
-  useEffect(() => {
-    if (!tournamentId || !firebaseUser || firebaseUser.isAnonymous) {
-      setMyRegs([]);
-      return;
-    }
-    getMyRegistrationsForTournament(tournamentId, firebaseUser.uid).then(setMyRegs);
-  }, [tournamentId, firebaseUser]);
 
   useEffect(() => {
     if (!tournamentId || !isActive) return;
@@ -153,50 +131,9 @@ export function TournamentDetailPage() {
     [category]
   );
 
-  const currentReg = myRegs.find((r) => r.categoryId === selectedCatId);
-  const alreadyInRoster = Boolean(
-    firebaseUser &&
-      approvedEntries.some(
-        (e) => e.uid === firebaseUser.uid || e.partnerUid === firebaseUser.uid
-      )
-  );
-
   const handleSelectCat = (cid: string) => {
     setSelectedCatId(cid);
     setSearchParams({ cat: cid });
-    setRegMsg(null);
-  };
-
-  const handleRegister = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!tournament || !category || !firebaseUser || firebaseUser.isAnonymous) return;
-    setRegBusy(true);
-    setRegMsg(null);
-    try {
-      const req = await submitRegistration(tournament.id, category.id, firebaseUser.uid, {
-        displayName: profile?.displayName || firebaseUser.email || 'Player',
-        partnerName: isDoublesDivision(category.config.division) ? regPartner : undefined,
-        club: regClub,
-      });
-      setMyRegs((prev) => [...prev.filter((r) => r.id !== req.id), req]);
-      setRegMsg('Registration submitted! Waiting for organizer approval.');
-    } catch (err) {
-      setRegMsg((err as Error).message);
-    } finally {
-      setRegBusy(false);
-    }
-  };
-
-  const handleWithdraw = async () => {
-    if (!tournament || !category || !firebaseUser) return;
-    setRegBusy(true);
-    try {
-      await withdrawRegistration(tournament.id, category.id, firebaseUser.uid);
-      setMyRegs((prev) => prev.filter((r) => r.categoryId !== category.id));
-      setRegMsg('Registration withdrawn.');
-    } finally {
-      setRegBusy(false);
-    }
   };
 
   if (loading) {
@@ -233,9 +170,10 @@ export function TournamentDetailPage() {
   ];
 
   const canManage =
-    isOrganizer &&
-    (tournament.ownerId === firebaseUser?.uid ||
-      tournament.organizerIds.includes(firebaseUser?.uid ?? ''));
+    isAdmin ||
+    (isOrganizer &&
+      (tournament.ownerId === firebaseUser?.uid ||
+        tournament.organizerIds.includes(firebaseUser?.uid ?? '')));
 
   return (
     <div className="space-y-4">
@@ -501,89 +439,10 @@ export function TournamentDetailPage() {
             )}
 
             {tab === 'players' && (
-              <div className="space-y-4">
-                {/* Participant Self-Registration Box */}
-                {tournament.status === 'registration' && (
-                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 dark:border-emerald-800/70 dark:bg-emerald-950/25">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                          Register for {category.name}
-                        </h3>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {DIVISION_LABELS[category.config.division]}
-                        </p>
-                      </div>
-                      <UserPlus className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-                    </div>
-
-                    {!firebaseUser || firebaseUser.isAnonymous ? (
-                      <Link
-                        to="/auth"
-                        className="mt-3 flex min-h-[44px] w-full items-center justify-center rounded-xl bg-emerald-600 text-xs font-bold text-white"
-                      >
-                        Sign in to join this category
-                      </Link>
-                    ) : alreadyInRoster ? (
-                      <div className="mt-3 flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                        <CheckCircle2 className="h-4 w-4" />
-                        You are confirmed in this category!
-                      </div>
-                    ) : currentReg ? (
-                      <div className="mt-3 space-y-2">
-                        <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Status:{' '}
-                          <span className="capitalize text-amber-700 dark:text-amber-400">
-                            {currentReg.status}
-                          </span>
-                        </div>
-                        {currentReg.status === 'pending' && (
-                          <button
-                            type="button"
-                            disabled={regBusy}
-                            onClick={handleWithdraw}
-                            className="min-h-[40px] rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-300"
-                          >
-                            Withdraw Request
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <form onSubmit={handleRegister} className="mt-3 space-y-2.5">
-                        {isDoublesDivision(category.config.division) && (
-                          <input
-                            type="text"
-                            required
-                            value={regPartner}
-                            onChange={(e) => setRegPartner(e.target.value)}
-                            placeholder="Doubles partner name"
-                            className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-800"
-                          />
-                        )}
-                        <input
-                          type="text"
-                          value={regClub}
-                          onChange={(e) => setRegClub(e.target.value)}
-                          placeholder="Club / Community (optional)"
-                          className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-800"
-                        />
-                        <button
-                          type="submit"
-                          disabled={regBusy}
-                          className="min-h-[44px] w-full rounded-xl bg-emerald-600 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-                        >
-                          {regBusy ? 'Submitting...' : 'Join Category'}
-                        </button>
-                      </form>
-                    )}
-
-                    {regMsg && (
-                      <p className="mt-2 text-xs font-medium text-slate-700 dark:text-slate-300">
-                        {regMsg}
-                      </p>
-                    )}
-                  </div>
-                )}
+              <div className="space-y-3">
+                <p className="px-1 text-xs text-slate-500 dark:text-slate-400">
+                  Participants are managed by the tournament organizer.
+                </p>
 
                 <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
                   {approvedEntries.length === 0 ? (

@@ -3,10 +3,15 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { CategoryDoc, Tournament } from '../../types/tournament';
 
+const authState = vi.hoisted(() => ({
+  firebaseUser: { uid: 'u1' },
+  isAdmin: false,
+  isOrganizer: true,
+}));
+
 const serviceMocks = vi.hoisted(() => ({
   getTournament: vi.fn(),
   getCategoryDoc: vi.fn(),
-  listRegistrations: vi.fn(),
   updateTournament: vi.fn(),
   updateCategoryConfig: vi.fn(),
   createCategory: vi.fn(),
@@ -14,20 +19,16 @@ const serviceMocks = vi.hoisted(() => ({
   findUserByEmail: vi.fn(),
   commitCategoryDraw: vi.fn(),
   deleteCategoryDraw: vi.fn(),
+  subscribeLiveMatches: vi.fn(() => vi.fn()),
 }));
 
 vi.mock('../../contexts/AuthContext', () => ({
-  useAuth: () => ({
-    firebaseUser: { uid: 'u1' },
-    isAdmin: false,
-    isOrganizer: true,
-  }),
+  useAuth: () => authState,
 }));
 
 vi.mock('../../services/tournamentService', () => ({
   getTournament: serviceMocks.getTournament,
   getCategoryDoc: serviceMocks.getCategoryDoc,
-  listRegistrations: serviceMocks.listRegistrations,
   updateTournament: serviceMocks.updateTournament,
   updateCategoryConfig: serviceMocks.updateCategoryConfig,
   createCategory: serviceMocks.createCategory,
@@ -35,16 +36,16 @@ vi.mock('../../services/tournamentService', () => ({
   findUserByEmail: serviceMocks.findUserByEmail,
   addOrUpdateCategoryEntry: vi.fn(),
   appendKnockoutMatches: vi.fn(),
-  approveRegistrationToCategory: vi.fn(),
   commitCategoryDraw: serviceMocks.commitCategoryDraw,
   deleteCategoryDraw: serviceMocks.deleteCategoryDraw,
-  rejectRegistration: vi.fn(),
   removeCategoryEntry: vi.fn(),
   startLiveMatch: vi.fn(),
+  subscribeLiveMatches: serviceMocks.subscribeLiveMatches,
 }));
 
 import { OrganizerTournamentPage } from '../organizer/OrganizerTournamentPage';
 import { CategoryManagePage } from '../organizer/CategoryManagePage';
+import { TournamentDetailPage } from '../TournamentDetailPage';
 
 const sampleTournament: Tournament = {
   id: 't1',
@@ -105,9 +106,11 @@ const sampleCategory: CategoryDoc = {
 describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    authState.firebaseUser = { uid: 'u1' };
+    authState.isAdmin = false;
+    authState.isOrganizer = true;
     serviceMocks.getTournament.mockResolvedValue(sampleTournament);
     serviceMocks.getCategoryDoc.mockResolvedValue(sampleCategory);
-    serviceMocks.listRegistrations.mockResolvedValue([]);
     serviceMocks.updateTournament.mockResolvedValue(undefined);
     serviceMocks.updateCategoryConfig.mockResolvedValue(undefined);
     serviceMocks.commitCategoryDraw.mockResolvedValue(undefined);
@@ -315,5 +318,68 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
     expect(screen.queryByText('Published Draw')).toBeNull();
 
     confirmSpy.mockRestore();
+  });
+
+  it('restricts organizers from editing another organizer tournament while allowing admins', async () => {
+    authState.firebaseUser = { uid: 'other-org' };
+    authState.isAdmin = false;
+    authState.isOrganizer = true;
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/host/tournament/t1']}>
+        <Routes>
+          <Route
+            path="/host/tournament/:tournamentId"
+            element={<OrganizerTournamentPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByText('You can only modify tournaments you created or co-host.')
+    ).toBeTruthy();
+    unmount();
+
+    authState.isAdmin = true;
+    render(
+      <MemoryRouter initialEntries={['/host/tournament/t1']}>
+        <Routes>
+          <Route
+            path="/host/tournament/:tournamentId"
+            element={<OrganizerTournamentPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Spring Classic')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit tournament details' })).toBeTruthy();
+  });
+
+  it('does not allow players to self-register on TournamentDetailPage', async () => {
+    authState.firebaseUser = { uid: 'basic-user' };
+    authState.isAdmin = false;
+    authState.isOrganizer = false;
+
+    render(
+      <MemoryRouter initialEntries={['/tournaments/t1']}>
+        <Routes>
+          <Route
+            path="/tournaments/:tournamentId"
+            element={<TournamentDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Spring Classic')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Players \(0\)/ }));
+
+    expect(
+      await screen.findByText('Participants are managed by the tournament organizer.')
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Join Category' })).toBeNull();
+    expect(screen.queryByText(/Register for/)).toBeNull();
   });
 });

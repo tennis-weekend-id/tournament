@@ -33,7 +33,7 @@ import type {
 export function OrganizerTournamentPage() {
   const { tournamentId } = useParams<{ tournamentId: string }>();
   const navigate = useNavigate();
-  const { isAdmin } = useAuth();
+  const { firebaseUser, isAdmin } = useAuth();
 
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [loading, setLoading] = useState(true);
@@ -278,6 +278,28 @@ export function OrganizerTournamentPage() {
     return <div className="text-sm">Tournament not found.</div>;
   }
 
+  const canManage =
+    isAdmin ||
+    (Boolean(firebaseUser?.uid) &&
+      (tournament.ownerId === firebaseUser?.uid ||
+        tournament.organizerIds.includes(firebaseUser?.uid ?? '')));
+
+  if (!canManage) {
+    return (
+      <div className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center dark:border-rose-800/70 dark:bg-rose-950/50">
+        <p className="text-sm font-bold text-rose-800 dark:text-rose-300">
+          You can only modify tournaments you created or co-host.
+        </p>
+        <Link
+          to="/host"
+          className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to Host Studio
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -450,7 +472,7 @@ export function OrganizerTournamentPage() {
               className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
               <option value="draft">Draft (Hidden)</option>
-              <option value="registration">Open Registration</option>
+              <option value="registration">Upcoming</option>
               <option value="ongoing">Ongoing / Live</option>
               <option value="completed">Completed</option>
             </select>

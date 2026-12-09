@@ -45,7 +45,7 @@ export function TournamentsPage() {
   const filterTabs: Array<{ id: FilterTab; label: string }> = [
     { id: 'all', label: 'All' },
     { id: 'ongoing', label: 'Ongoing' },
-    { id: 'registration', label: 'Open' },
+    { id: 'registration', label: 'Upcoming' },
     { id: 'completed', label: 'Past' },
   ];
 

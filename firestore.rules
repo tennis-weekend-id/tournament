@@ -84,19 +84,10 @@ service cloud.firestore {
         allow write: if isTournamentHost(tid);
       }
 
-      // Participant self-registrations
+      // Player self-registration is disabled; participants are managed by organizers/admins only
       match /registrations/{regId} {
-        allow read: if isTournamentHost(tid)
-          || (isSignedIn() && resource.data.uid == request.auth.uid);
-
-        allow create: if isSignedIn()
-          && request.resource.data.uid == request.auth.uid
-          && tournamentDoc(tid).status == 'registration';
-
-        allow delete: if isTournamentHost(tid)
-          || (isSignedIn() && resource.data.uid == request.auth.uid);
-
-        allow update: if isTournamentHost(tid);
+        allow read, delete: if isTournamentHost(tid);
+        allow create, update: if false;
       }
     }
 

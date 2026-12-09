@@ -5,7 +5,6 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthPage } from './pages/AuthPage';
 import { LiveFeedPage } from './pages/LiveFeedPage';
-import { MyMatchesPage } from './pages/MyMatchesPage';
 import { TournamentDetailPage } from './pages/TournamentDetailPage';
 import { TournamentsPage } from './pages/TournamentsPage';
 
@@ -68,7 +67,7 @@ export function App() {
                   path="/tournaments/:tournamentId"
                   element={<TournamentDetailPage />}
                 />
-                <Route path="/my-matches" element={<MyMatchesPage />} />
+                <Route path="/my-matches" element={<Navigate to="/tournaments" replace />} />
                 <Route path="/auth" element={<AuthPage />} />
 
                 <Route

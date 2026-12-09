@@ -68,6 +68,8 @@ describe('LiveFeedPage mobile layout with long error messages', () => {
     const navQueries = within(nav as HTMLElement);
     expect(navQueries.getByRole('link', { name: 'Live' })).toBeTruthy();
     expect(navQueries.getByRole('link', { name: 'Events' })).toBeTruthy();
-    expect(navQueries.getByRole('link', { name: 'Matches' })).toBeTruthy();
+    expect(navQueries.queryByRole('link', { name: 'Matches' })).toBeNull();
+    expect(navQueries.queryByRole('link', { name: 'Host' })).toBeNull();
+    expect(navQueries.queryByRole('link', { name: 'Admin' })).toBeNull();
   });
 });

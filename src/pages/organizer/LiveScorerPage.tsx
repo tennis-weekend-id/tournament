@@ -12,6 +12,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { MatchStatusPill } from '../../components/common/StatusPill';
+import { useAuth } from '../../contexts/AuthContext';
 import {
   adjustGame,
   applyQuickTiebreak,
@@ -23,10 +24,11 @@ import {
 import {
   completeMatch,
   getCategoryDoc,
+  getTournament,
   subscribeSingleLiveMatch,
   updateLiveMatchScore,
 } from '../../services/tournamentService';
-import type { CategoryDoc, LiveMatchDoc } from '../../types/tournament';
+import type { CategoryDoc, LiveMatchDoc, Tournament } from '../../types/tournament';
 
 export function LiveScorerPage() {
   const { tournamentId, categoryId, matchId } = useParams<{
@@ -35,7 +37,9 @@ export function LiveScorerPage() {
     matchId: string;
   }>();
   const navigate = useNavigate();
+  const { firebaseUser, isAdmin } = useAuth();
 
+  const [tournament, setTournament] = useState<Tournament | null>(null);
   const [category, setCategory] = useState<CategoryDoc | null>(null);
   const [liveDoc, setLiveDoc] = useState<LiveMatchDoc | null>(null);
   const [score, setScore] = useState<TennisScoreState | null>(null);
@@ -67,6 +71,7 @@ export function LiveScorerPage() {
 
   useEffect(() => {
     if (!tournamentId || !categoryId || !matchId) return;
+    getTournament(tournamentId).then(setTournament);
     getCategoryDoc(tournamentId, categoryId).then(setCategory);
     const unsub = subscribeSingleLiveMatch(tournamentId, matchId, (doc) => {
       setLiveDoc(doc);
@@ -179,6 +184,29 @@ export function LiveScorerPage() {
       setBusy(false);
     }
   };
+
+  if (tournament) {
+    const canManage =
+      isAdmin ||
+      (Boolean(firebaseUser?.uid) &&
+        (tournament.ownerId === firebaseUser?.uid ||
+          tournament.organizerIds.includes(firebaseUser?.uid ?? '')));
+    if (!canManage) {
+      return (
+        <div className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center dark:border-rose-800/70 dark:bg-rose-950/50">
+          <p className="text-sm font-bold text-rose-800 dark:text-rose-300">
+            You can only score matches in tournaments you created or co-host.
+          </p>
+          <Link
+            to="/host"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to Host Studio
+          </Link>
+        </div>
+      );
+    }
+  }
 
   if (!liveDoc || !score) {
     return (
