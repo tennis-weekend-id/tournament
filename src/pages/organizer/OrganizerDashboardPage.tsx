@@ -2,12 +2,14 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Calendar, ChevronRight, MapPin, Plus, X } from 'lucide-react';
 import { SportBadge, TournamentStatusPill } from '../../components/common/StatusPill';
+import { TennisRulesEditor } from '../../components/organizer/TennisRulesEditor';
 import { useAuth } from '../../contexts/AuthContext';
+import { getDefaultTennisRules } from '../../lib/sports/sportRegistry';
 import {
   createTournament,
   listOrganizerTournaments,
 } from '../../services/tournamentService';
-import type { Tournament } from '../../types/tournament';
+import type { TennisRulesConfig, Tournament } from '../../types/tournament';
 
 export function OrganizerDashboardPage() {
   const { firebaseUser, isAdmin } = useAuth();
@@ -24,6 +26,10 @@ export function OrganizerDashboardPage() {
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
   const [courtsText, setCourtsText] = useState('Court 1, Court 2, Court 3');
+  const [useDefaultRules, setUseDefaultRules] = useState(false);
+  const [defaultRules, setDefaultRules] = useState<TennisRulesConfig>(
+    getDefaultTennisRules()
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,6 +62,7 @@ export function OrganizerDashboardPage() {
         status: 'registration',
         visibility: 'public',
         courts: courts.length ? courts : ['Court 1'],
+        ...(useDefaultRules ? { defaultRules } : {}),
       });
       navigate(`/host/tournament/${created.id}`);
     } catch (err) {
@@ -146,6 +153,25 @@ export function OrganizerDashboardPage() {
               className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             />
           </label>
+          <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={useDefaultRules}
+                onChange={(e) => setUseDefaultRules(e.target.checked)}
+                className="h-4 w-4 rounded accent-emerald-600"
+              />
+              Set default scoring preset for categories
+            </label>
+            {useDefaultRules && (
+              <TennisRulesEditor
+                value={defaultRules}
+                onChange={setDefaultRules}
+                scoringModeLabel="Default Scoring Mode"
+                presetLabel="Default Preset"
+              />
+            )}
+          </div>
           <button
             type="submit"
             disabled={busy}

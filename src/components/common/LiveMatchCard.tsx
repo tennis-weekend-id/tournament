@@ -10,6 +10,13 @@ interface LiveMatchCardProps {
 
 export function LiveMatchCard({ match, showTournamentTitle = true }: LiveMatchCardProps) {
   const isCalled = match.status === 'called';
+  const isGoldenPoint =
+    match.scoringMode === 'point' &&
+    Boolean(match.rules?.noAd) &&
+    !match.inTiebreak &&
+    !match.isSuperTiebreak &&
+    match.points[0] === '40' &&
+    match.points[1] === '40';
   const cardSurface = isCalled
     ? 'border-sky-400 bg-sky-50/25 ring-1 ring-sky-200 dark:border-sky-500 dark:bg-sky-950/30 dark:ring-sky-800/70'
     : 'border-emerald-200 bg-emerald-50/20 dark:border-emerald-800/70 dark:bg-emerald-950/25';
@@ -87,10 +94,24 @@ export function LiveMatchCard({ match, showTournamentTitle = true }: LiveMatchCa
       </div>
 
       <div className="mt-2.5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-        <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
-          <MapPin className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-          {match.court || 'Court TBA'}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
+            <MapPin className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+            {match.court || 'Court TBA'}
+          </span>
+          {isGoldenPoint ? (
+            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+              GOLDEN POINT
+            </span>
+          ) : (
+            match.scoringMode === 'point' &&
+            match.rules?.noAd && (
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                No-Ad
+              </span>
+            )
+          )}
+        </div>
         {showTournamentTitle && (
           <span className="truncate pl-2">{match.tournamentTitle}</span>
         )}

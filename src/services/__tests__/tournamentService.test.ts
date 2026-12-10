@@ -42,16 +42,20 @@ vi.mock('../../lib/firebase', () => ({
 }));
 
 import {
+  addTournamentOrganizer,
   commitCategoryDraw,
   completeMatch,
   deleteCategoryDraw,
   getCategoryDoc,
+  listHostEligibleUsers,
   listPublicTournaments,
+  removeTournamentOrganizer,
   startLiveMatch,
   subscribeLiveMatches,
   subscribeSingleLiveMatch,
   updateCategoryConfig,
   updateLiveMatchScore,
+  updateMatchRules,
   updateTournament,
 } from '../tournamentService';
 
@@ -541,5 +545,158 @@ describe('tournament and category editing service', () => {
       }),
     });
     expect(receivedLive[0]?.sets).toEqual([[3, 2]]);
+  });
+
+  it('resolves finals and per-match rules in startLiveMatch and persists updateMatchRules', async () => {
+    const batch = {
+      set: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+      commit: vi.fn().mockResolvedValue(undefined),
+    };
+    firestoreMocks.writeBatch.mockReturnValue(batch);
+
+    const tournament: Tournament = {
+      id: 't1',
+      title: 'Open',
+      sport: 'tennis',
+      venue: 'Club',
+      startDate: '2026-05-01',
+      endDate: '2026-05-02',
+      status: 'ongoing',
+      visibility: 'public',
+      courts: ['Court 1'],
+      ownerId: 'u1',
+      organizerIds: ['u1'],
+      categorySummaries: [],
+      liveMatchCount: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const finalRules = {
+      scoringMode: 'point' as const,
+      setsToWin: 2 as const,
+      gamesPerSet: 6 as const,
+      tiebreakAt: 6,
+      noAd: false,
+      superTiebreakFinalSet: true,
+    };
+
+    const matchOverride = {
+      scoringMode: 'point' as const,
+      setsToWin: 1 as const,
+      gamesPerSet: 4 as const,
+      tiebreakAt: 3,
+      noAd: true,
+      superTiebreakFinalSet: false,
+    };
+
+    const category: CategoryDoc = {
+      id: 'c1',
+      tournamentId: 't1',
+      name: 'Singles',
+      status: 'knockout',
+      config: {
+        format: 'knockout',
+        division: 'mens_singles',
+        rules: {
+          scoringMode: 'point',
+          setsToWin: 1,
+          gamesPerSet: 8,
+          tiebreakAt: 7,
+          noAd: true,
+          superTiebreakFinalSet: false,
+        },
+        finalRules,
+        finalRulesScope: 'final_only',
+        poolCount: 0,
+        advancePerPool: 0,
+        thirdPlaceMatch: false,
+      },
+      entries: {},
+      pools: [],
+      matches: {
+        m_final: {
+          id: 'm_final',
+          stage: 'knockout',
+          round: 2,
+          roundLabel: 'Final',
+          slot: 1,
+          p1Id: 'p1',
+          p2Id: 'p2',
+          p1Name: 'Alice',
+          p2Name: 'Bob',
+          status: 'scheduled',
+          sets: [],
+          updatedAt: 1,
+        },
+        m_semi: {
+          id: 'm_semi',
+          stage: 'knockout',
+          round: 1,
+          roundLabel: 'Semifinals',
+          slot: 1,
+          p1Id: 'p1',
+          p2Id: 'p3',
+          p1Name: 'Alice',
+          p2Name: 'Cara',
+          status: 'scheduled',
+          rules: matchOverride,
+          sets: [],
+          updatedAt: 1,
+        },
+      },
+      updatedAt: 1,
+    };
+
+    const liveFinal = await startLiveMatch(tournament, category, category.matches.m_final, 'Court 1', 'live');
+    expect(liveFinal.rules).toEqual(finalRules);
+
+    const liveSemi = await startLiveMatch(tournament, category, category.matches.m_semi, 'Court 2', 'live');
+    expect(liveSemi.rules).toEqual(matchOverride);
+
+    await updateMatchRules('t1', 'c1', 'm_semi', matchOverride);
+    expect(firestoreMocks.updateDoc).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1', 'categories', 'c1'] },
+      expect.objectContaining({
+        'matches.m_semi.rules': matchOverride,
+      })
+    );
+
+    await updateMatchRules('t1', 'c1', 'm_semi', null);
+    expect(firestoreMocks.updateDoc).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1', 'categories', 'c1'] },
+      expect.objectContaining({
+        'matches.m_semi.rules': { type: 'deleteField' },
+      })
+    );
+  });
+
+  it('manages co-organizers while protecting the tournament owner', async () => {
+    firestoreMocks.getDocs.mockResolvedValue({
+      docs: [
+        { data: () => ({ uid: 'u2', displayName: 'Budi', email: 'budi@club.test', role: 'organizer', createdAt: 1, updatedAt: 1 }) },
+        { data: () => ({ uid: 'u1', displayName: 'Andi', email: 'andi@club.test', role: 'admin', createdAt: 1, updatedAt: 1 }) },
+      ],
+    });
+
+    const eligible = await listHostEligibleUsers();
+    expect(firestoreMocks.where).toHaveBeenCalledWith('role', 'in', ['organizer', 'admin']);
+    expect(eligible.map((u) => u.uid)).toEqual(['u1', 'u2']);
+
+    const added = await addTournamentOrganizer('t1', 'u2', ['u1']);
+    expect(added).toEqual(['u1', 'u2']);
+    expect(firestoreMocks.updateDoc).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1'] },
+      expect.objectContaining({ organizerIds: ['u1', 'u2'] })
+    );
+
+    const removed = await removeTournamentOrganizer('t1', 'u1', 'u2', ['u1', 'u2']);
+    expect(removed).toEqual(['u1']);
+
+    await expect(
+      removeTournamentOrganizer('t1', 'u1', 'u1', ['u1', 'u2'])
+    ).rejects.toThrow('Tournament owner cannot be removed.');
   });
 });

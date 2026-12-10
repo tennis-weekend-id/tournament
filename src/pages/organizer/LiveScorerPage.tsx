@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { MatchStatusPill } from '../../components/common/StatusPill';
 import { useAuth } from '../../contexts/AuthContext';
+import { formatRulesSummary } from '../../lib/sports/sportRegistry';
 import {
   adjustGame,
   applyQuickTiebreak,
@@ -225,6 +226,14 @@ export function LiveScorerPage() {
   }
 
   const isPointMode = liveDoc.scoringMode === 'point';
+  const isGoldenPointNow =
+    isPointMode &&
+    liveDoc.rules.noAd &&
+    !score.inTiebreak &&
+    !score.isSuperTiebreak &&
+    score.winner === null &&
+    score.points[0] === '40' &&
+    score.points[1] === '40';
 
   return (
     <div className="space-y-4">
@@ -245,13 +254,16 @@ export function LiveScorerPage() {
 
       {/* Match Scoreboard Header */}
       <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-3 flex items-center justify-between text-xs text-slate-500">
-          <span>
+        <div className="mb-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+          <span className="truncate">
             {liveDoc.categoryName} · {liveDoc.roundLabel}
           </span>
-          <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+          <span className="shrink-0 font-semibold text-emerald-700 dark:text-emerald-400">
             {isPointMode ? 'Point Mode' : 'Game Mode'}
           </span>
+        </div>
+        <div className="mb-3 text-[11px] font-medium text-slate-400">
+          {formatRulesSummary(liveDoc.rules)}
         </div>
 
         <div className="space-y-2">
@@ -301,6 +313,11 @@ export function LiveScorerPage() {
         {(score.inTiebreak || score.isSuperTiebreak) && (
           <div className="mt-2.5 text-center text-xs font-bold text-amber-700 dark:text-amber-400">
             {score.isSuperTiebreak ? 'MATCH SUPER TIEBREAK (10 pts)' : 'SET TIEBREAK (7 pts)'}
+          </div>
+        )}
+        {isGoldenPointNow && (
+          <div className="mt-2.5 rounded-xl bg-amber-50 px-3 py-1.5 text-center text-xs font-extrabold tracking-wide text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+            GOLDEN POINT — Next point wins game
           </div>
         )}
       </div>

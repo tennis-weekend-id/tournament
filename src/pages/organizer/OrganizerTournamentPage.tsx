@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { TournamentStatusPill } from '../../components/common/StatusPill';
@@ -14,10 +15,15 @@ import {
   CategoryForm,
   type CategoryFormValues,
 } from '../../components/organizer/CategoryForm';
+import { CoOrganizersTab } from '../../components/organizer/CoOrganizersTab';
+import { TennisRulesEditor } from '../../components/organizer/TennisRulesEditor';
+import {
+  formatRulesSummary,
+  getDefaultTennisRules,
+} from '../../lib/sports/sportRegistry';
 import {
   createCategory,
   deleteTournament,
-  findUserByEmail,
   getCategoryDoc,
   getTournament,
   updateCategoryConfig,
@@ -26,9 +32,12 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import type {
   CategoryDoc,
+  TennisRulesConfig,
   Tournament,
   TournamentStatus,
 } from '../../types/tournament';
+
+type TournamentManageTab = 'categories' | 'organizers';
 
 export function OrganizerTournamentPage() {
   const { tournamentId } = useParams<{ tournamentId: string }>();
@@ -37,6 +46,7 @@ export function OrganizerTournamentPage() {
 
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<TournamentManageTab>('categories');
   const [showAddCat, setShowAddCat] = useState(false);
 
   // Tournament edit fields
@@ -48,7 +58,10 @@ export function OrganizerTournamentPage() {
   const [editStartDate, setEditStartDate] = useState('');
   const [editEndDate, setEditEndDate] = useState('');
   const [courtsText, setCourtsText] = useState('');
-  const [coHostEmail, setCoHostEmail] = useState('');
+  const [useDefaultRules, setUseDefaultRules] = useState(false);
+  const [editDefaultRules, setEditDefaultRules] = useState<TennisRulesConfig>(
+    getDefaultTennisRules()
+  );
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -65,6 +78,8 @@ export function OrganizerTournamentPage() {
     setEditStartDate(t.startDate);
     setEditEndDate(t.endDate);
     setCourtsText(t.courts.join(', '));
+    setUseDefaultRules(Boolean(t.defaultRules));
+    setEditDefaultRules(t.defaultRules ?? getDefaultTennisRules());
   };
 
   const load = async () => {
@@ -110,6 +125,7 @@ export function OrganizerTournamentPage() {
     const nextCourts = courts.length ? courts : ['Court 1'];
     const trimmedCity = editCity.trim() || undefined;
     const trimmedDescription = editDescription.trim() || undefined;
+    const nextDefaultRules = useDefaultRules ? editDefaultRules : undefined;
 
     setBusy(true);
     setErrorMsg(null);
@@ -123,6 +139,7 @@ export function OrganizerTournamentPage() {
         startDate: editStartDate,
         endDate: editEndDate,
         courts: nextCourts,
+        defaultRules: nextDefaultRules,
       });
       setTournament({
         ...tournament,
@@ -133,6 +150,7 @@ export function OrganizerTournamentPage() {
         startDate: editStartDate,
         endDate: editEndDate,
         courts: nextCourts,
+        defaultRules: nextDefaultRules,
       });
       setCourtsText(nextCourts.join(', '));
       setEditingTournament(false);
@@ -161,27 +179,6 @@ export function OrganizerTournamentPage() {
     setTournament({ ...tournament, courts });
     setCourtsText(courts.join(', '));
     setStatusMsg('Courts updated.');
-  };
-
-  const handleAddCoHost = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!tournament || !coHostEmail.trim()) return;
-    setStatusMsg(null);
-    setErrorMsg(null);
-    const found = await findUserByEmail(coHostEmail);
-    if (!found) {
-      setStatusMsg('No registered user found with that email.');
-      return;
-    }
-    if (found.role === 'user') {
-      setStatusMsg('User must have Organizer or Admin role first.');
-      return;
-    }
-    const nextIds = Array.from(new Set([...tournament.organizerIds, found.uid]));
-    await updateTournament(tournament.id, { organizerIds: nextIds });
-    setTournament({ ...tournament, organizerIds: nextIds });
-    setCoHostEmail('');
-    setStatusMsg(`Added ${found.displayName} as co-organizer.`);
   };
 
   const handleCreateCategory = async (values: CategoryFormValues) => {
@@ -444,6 +441,25 @@ export function OrganizerTournamentPage() {
                 className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
             </label>
+            <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={useDefaultRules}
+                  onChange={(e) => setUseDefaultRules(e.target.checked)}
+                  className="h-4 w-4 rounded accent-emerald-600"
+                />
+                Default scoring preset for new categories
+              </label>
+              {useDefaultRules && (
+                <TennisRulesEditor
+                  value={editDefaultRules}
+                  onChange={setEditDefaultRules}
+                  scoringModeLabel="Default Scoring Mode"
+                  presetLabel="Default Preset"
+                />
+              )}
+            </div>
             <div className="flex gap-2">
               <button
                 type="button"
@@ -513,21 +529,11 @@ export function OrganizerTournamentPage() {
           </div>
         )}
 
-        <form onSubmit={handleAddCoHost} className="flex gap-2">
-          <input
-            type="email"
-            value={coHostEmail}
-            onChange={(e) => setCoHostEmail(e.target.value)}
-            placeholder="Co-organizer email..."
-            className="min-h-[42px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-800"
-          />
-          <button
-            type="submit"
-            className="min-h-[42px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            Add Host
-          </button>
-        </form>
+        {tournament.defaultRules && !editingTournament && (
+          <div className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+            Default preset: <span className="font-bold">{formatRulesSummary(tournament.defaultRules)}</span>
+          </div>
+        )}
 
         {errorMsg && (
           <p className="text-xs font-medium text-rose-700 dark:text-rose-400">
@@ -542,33 +548,73 @@ export function OrganizerTournamentPage() {
         )}
       </div>
 
-      {/* Categories Header */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-extrabold">
-          Categories ({tournament.categorySummaries.length})
-        </h2>
+      {/* Section Tabs */}
+      <div className="flex rounded-2xl bg-slate-200/70 p-1 dark:bg-slate-800">
         <button
           type="button"
-          onClick={() => {
-            setShowAddCat((v) => !v);
-            setEditingCategory(null);
-          }}
-          className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white"
+          onClick={() => setActiveTab('categories')}
+          className={`min-h-[38px] flex-1 rounded-xl text-xs font-semibold transition ${
+            activeTab === 'categories'
+              ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
         >
-          {showAddCat ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          {showAddCat ? 'Close' : 'Add Category'}
+          Categories ({tournament.categorySummaries.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('organizers')}
+          className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition ${
+            activeTab === 'organizers'
+              ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          <Users className="h-3.5 w-3.5" />
+          Organizers ({Array.from(new Set([tournament.ownerId, ...tournament.organizerIds])).length})
         </button>
       </div>
 
-      {/* Add Category Form */}
-      {showAddCat && (
-        <CategoryForm
-          mode="create"
-          busy={busy}
-          onCancel={() => setShowAddCat(false)}
-          onSubmit={handleCreateCategory}
+      {activeTab === 'organizers' ? (
+        <CoOrganizersTab
+          tournament={tournament}
+          isAdmin={isAdmin}
+          onOrganizersChanged={(nextIds) =>
+            setTournament((prev) =>
+              prev ? { ...prev, organizerIds: nextIds } : prev
+            )
+          }
         />
-      )}
+      ) : (
+        <>
+          {/* Categories Header */}
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold">
+              Categories ({tournament.categorySummaries.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddCat((v) => !v);
+                setEditingCategory(null);
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white"
+            >
+              {showAddCat ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+              {showAddCat ? 'Close' : 'Add Category'}
+            </button>
+          </div>
+
+          {/* Add Category Form */}
+          {showAddCat && (
+            <CategoryForm
+              mode="create"
+              defaultRules={tournament.defaultRules}
+              busy={busy}
+              onCancel={() => setShowAddCat(false)}
+              onSubmit={handleCreateCategory}
+            />
+          )}
 
       {/* Categories List */}
       <div className="space-y-2.5">
@@ -654,6 +700,8 @@ export function OrganizerTournamentPage() {
           })
         )}
       </div>
+        </>
+      )}
 
       {isAdmin && (
         <button

@@ -52,10 +52,14 @@ export interface TennisRulesConfig {
   superTiebreakFinalSet: boolean;
 }
 
+export type FinalRulesScope = 'final_only' | 'semis_and_final';
+
 export interface CategoryConfig {
   format: TournamentFormat;
   division: DivisionType;
   rules: TennisRulesConfig;
+  finalRules?: TennisRulesConfig;
+  finalRulesScope?: FinalRulesScope;
   poolCount: number;
   advancePerPool: number;
   thirdPlaceMatch: boolean;
@@ -86,6 +90,7 @@ export interface Tournament {
   ownerId: string;
   organizerIds: string[];
   courts: string[];
+  defaultRules?: TennisRulesConfig;
   categorySummaries: CategorySummary[];
   liveMatchCount: number;
   createdAt: number;
@@ -124,6 +129,7 @@ export interface CompactMatch {
   p2Name: string;
   status: MatchStatus;
   court?: string;
+  rules?: TennisRulesConfig;
   sets: Array<[number, number]>;
   tiebreaks?: Record<number, [number, number]>;
   winnerId?: string | null;

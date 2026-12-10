@@ -6,6 +6,7 @@ import {
   Play,
   RotateCcw,
   Shuffle,
+  SlidersHorizontal,
   Trash2,
   Trophy,
   UserPlus,
@@ -18,8 +19,13 @@ import {
   CategoryForm,
   type CategoryFormValues,
 } from '../../components/organizer/CategoryForm';
+import { TennisRulesEditor } from '../../components/organizer/TennisRulesEditor';
 import { useAuth } from '../../contexts/AuthContext';
-import { isDoublesDivision } from '../../lib/sports/sportRegistry';
+import {
+  formatRulesSummary,
+  isDoublesDivision,
+  resolveMatchRules,
+} from '../../lib/sports/sportRegistry';
 import {
   generateDirectKnockoutBracket,
   generateKnockoutFromPools,
@@ -41,6 +47,7 @@ import {
   removeCategoryEntry,
   startLiveMatch,
   updateCategoryConfig,
+  updateMatchRules,
 } from '../../services/tournamentService';
 import type {
   CategoryDoc,
@@ -48,6 +55,7 @@ import type {
   CategoryStageStatus,
   CompactMatch,
   PoolGroup,
+  TennisRulesConfig,
   Tournament,
 } from '../../types/tournament';
 
@@ -85,6 +93,10 @@ export function CategoryManagePage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [editingCategory, setEditingCategory] = useState(false);
+  const [editingMatchRulesId, setEditingMatchRulesId] = useState<string | null>(null);
+  const [draftMatchRules, setDraftMatchRules] = useState<TennisRulesConfig | null>(
+    null
+  );
 
   const loadAll = async () => {
     if (!tournamentId || !categoryId) return;
@@ -385,6 +397,76 @@ export function CategoryManagePage() {
       setNotice('Category settings updated.');
     } catch (err) {
       setErrorMsg((err as Error).message || 'Failed to update category.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenMatchRules = (match: CompactMatch) => {
+    if (!category) return;
+    if (editingMatchRulesId === match.id) {
+      setEditingMatchRulesId(null);
+      setDraftMatchRules(null);
+      return;
+    }
+    const { rules } = resolveMatchRules(category, match);
+    setEditingMatchRulesId(match.id);
+    setDraftMatchRules({ ...rules });
+    setErrorMsg(null);
+    setNotice(null);
+  };
+
+  const handleSaveMatchRules = async (matchId: string) => {
+    if (!tournament || !category || !draftMatchRules) return;
+    setBusy(true);
+    setErrorMsg(null);
+    setNotice(null);
+    try {
+      await updateMatchRules(tournament.id, category.id, matchId, draftMatchRules);
+      const existingMatch = category.matches[matchId];
+      if (existingMatch) {
+        setCategory({
+          ...category,
+          matches: {
+            ...category.matches,
+            [matchId]: { ...existingMatch, rules: draftMatchRules },
+          },
+        });
+      }
+      setEditingMatchRulesId(null);
+      setDraftMatchRules(null);
+      setNotice('Match scoring rules updated.');
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Failed to update match rules.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetMatchRules = async (matchId: string) => {
+    if (!tournament || !category) return;
+    setBusy(true);
+    setErrorMsg(null);
+    setNotice(null);
+    try {
+      await updateMatchRules(tournament.id, category.id, matchId, null);
+      const existingMatch = category.matches[matchId];
+      if (existingMatch) {
+        const nextMatch = { ...existingMatch };
+        delete nextMatch.rules;
+        setCategory({
+          ...category,
+          matches: {
+            ...category.matches,
+            [matchId]: nextMatch,
+          },
+        });
+      }
+      setEditingMatchRulesId(null);
+      setDraftMatchRules(null);
+      setNotice('Match scoring rules reset to category default.');
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Failed to reset match rules.');
     } finally {
       setBusy(false);
     }
@@ -802,23 +884,99 @@ export function CategoryManagePage() {
                 m.status === 'retired';
               const isActiveLive =
                 m.status === 'live' || m.status === 'called' || m.status === 'paused';
+              const resolved = resolveMatchRules(category, m);
+              const isEditingRules = editingMatchRulesId === m.id && draftMatchRules;
 
               return (
                 <div
                   key={m.id}
                   className="rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900"
                 >
-                  <div className="mb-2 flex items-center justify-between">
+                  <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-slate-500">
                       {m.roundLabel}
                     </span>
-                    <MatchStatusPill status={m.status} />
+                    <div className="flex items-center gap-1.5">
+                      {m.status === 'scheduled' && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenMatchRules(m)}
+                          aria-label={`Adjust rules for ${m.roundLabel} ${m.p1Name} vs ${m.p2Name}`}
+                          className="inline-flex min-h-[26px] items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 text-[10px] font-bold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          <SlidersHorizontal className="h-3 w-3" />
+                          Rules
+                        </button>
+                      )}
+                      <MatchStatusPill status={m.status} />
+                    </div>
                   </div>
 
                   <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
                     {m.p1Name} <span className="font-normal text-slate-400">vs</span>{' '}
                     {m.p2Name}
                   </div>
+
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {formatRulesSummary(resolved.rules)}
+                    </span>
+                    {resolved.source === 'finals' && (
+                      <span className="rounded-md bg-amber-50 px-2 py-0.5 font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                        Finals Rule
+                      </span>
+                    )}
+                    {resolved.source === 'match' && (
+                      <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        Custom Match
+                      </span>
+                    )}
+                  </div>
+
+                  {isEditingRules && (
+                    <div className="mt-3 space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/25 p-3 dark:border-emerald-800/70 dark:bg-emerald-950/20">
+                      <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                        Match Scoring Override
+                      </div>
+                      <TennisRulesEditor
+                        value={draftMatchRules}
+                        onChange={setDraftMatchRules}
+                        scoringModeLabel="Match Scoring Mode"
+                        presetLabel="Match Preset"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        {m.rules && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleResetMatchRules(m.id)}
+                            className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          >
+                            Reset Default
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingMatchRulesId(null);
+                            setDraftMatchRules(null);
+                          }}
+                          className="min-h-[38px] flex-1 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleSaveMatchRules(m.id)}
+                          className="min-h-[38px] flex-1 rounded-xl bg-emerald-600 text-xs font-bold text-white disabled:opacity-50"
+                        >
+                          {busy ? 'Saving...' : 'Save Match Rules'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {m.sets.length > 0 && (
                     <div className="mt-1 font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400">

@@ -19,6 +19,7 @@ import {
   type UpdateData,
 } from 'firebase/firestore';
 import { requireDb } from '../lib/firebase';
+import { resolveMatchRules } from '../lib/sports/sportRegistry';
 import { advanceBracketWinner } from '../lib/tournament/bracketGenerator';
 import type {
   CategoryConfig,
@@ -29,6 +30,7 @@ import type {
   CompactMatch,
   LiveMatchDoc,
   PoolGroup,
+  TennisRulesConfig,
   Tournament,
   UserProfile,
   UserRole,
@@ -245,7 +247,7 @@ export async function updateTournament(
   patch: Partial<
     Pick<
       Tournament,
-      'title' | 'venue' | 'city' | 'description' | 'startDate' | 'endDate' | 'status' | 'visibility' | 'courts' | 'organizerIds'
+      'title' | 'venue' | 'city' | 'description' | 'startDate' | 'endDate' | 'status' | 'visibility' | 'courts' | 'organizerIds' | 'defaultRules'
     >
   >
 ): Promise<void> {
@@ -253,7 +255,7 @@ export async function updateTournament(
   const payload: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) {
-      if (k === 'city' || k === 'description') {
+      if (k === 'city' || k === 'description' || k === 'defaultRules') {
         payload[k] = deleteField();
       }
     } else {
@@ -279,11 +281,14 @@ export async function createCategory(
   const db = requireDb();
   const catRef = doc(collection(db, 'tournaments', tournament.id, 'categories'));
   const now = Date.now();
+  const cleanConfig = stripUndefined(
+    config as unknown as Record<string, unknown>
+  ) as unknown as CategoryConfig;
   const category: CategoryDoc = {
     id: catRef.id,
     tournamentId: tournament.id,
     name: name.trim(),
-    config,
+    config: cleanConfig,
     status: tournament.status === 'registration' ? 'registration' : 'draft',
     entries: {},
     pools: [],
@@ -294,9 +299,9 @@ export async function createCategory(
   const summary: CategorySummary = {
     id: catRef.id,
     name: category.name,
-    division: config.division,
-    format: config.format,
-    scoringMode: config.rules.scoringMode,
+    division: cleanConfig.division,
+    format: cleanConfig.format,
+    scoringMode: cleanConfig.rules.scoringMode,
     status: category.status,
     entryCount: 0,
   };
@@ -508,6 +513,7 @@ export async function startLiveMatch(
 ): Promise<LiveMatchDoc> {
   const db = requireDb();
   const now = Date.now();
+  const { rules: resolvedRules } = resolveMatchRules(category, match);
   const liveDoc: LiveMatchDoc = {
     id: match.id,
     tournamentId: tournament.id,
@@ -518,8 +524,8 @@ export async function startLiveMatch(
     roundLabel: match.roundLabel,
     court,
     status: initialStatus,
-    scoringMode: category.config.rules.scoringMode,
-    rules: category.config.rules,
+    scoringMode: resolvedRules.scoringMode,
+    rules: resolvedRules,
     p1Id: match.p1Id ?? '',
     p2Id: match.p2Id ?? '',
     p1Name: match.p1Name,
@@ -549,6 +555,23 @@ export async function startLiveMatch(
   });
   await batch.commit();
   return liveDoc;
+}
+
+export async function updateMatchRules(
+  tournamentId: string,
+  categoryId: string,
+  matchId: string,
+  rules: TennisRulesConfig | null
+): Promise<void> {
+  const db = requireDb();
+  const now = Date.now();
+  await updateDoc(doc(db, 'tournaments', tournamentId, 'categories', categoryId), {
+    [`matches.${matchId}.rules`]: rules
+      ? stripUndefined(rules as unknown as Record<string, unknown>)
+      : deleteField(),
+    [`matches.${matchId}.updatedAt`]: now,
+    updatedAt: now,
+  });
 }
 
 export async function updateLiveMatchScore(
@@ -658,4 +681,50 @@ export async function updateUserRole(uid: string, role: UserRole): Promise<void>
     role,
     updatedAt: Date.now(),
   });
+}
+
+export async function listHostEligibleUsers(): Promise<UserProfile[]> {
+  const db = requireDb();
+  const q = query(
+    collection(db, 'users'),
+    where('role', 'in', ['organizer', 'admin']),
+    limit(100)
+  );
+  const snap = await getDocs(q);
+  return snap.docs
+    .map((d) => d.data() as UserProfile)
+    .sort((a, b) => (a.displayName || a.email).localeCompare(b.displayName || b.email));
+}
+
+export async function getUsersByIds(uids: string[]): Promise<UserProfile[]> {
+  const db = requireDb();
+  const uniqueIds = Array.from(new Set(uids.filter(Boolean)));
+  if (uniqueIds.length === 0) return [];
+  const snaps = await Promise.all(uniqueIds.map((uid) => getDoc(doc(db, 'users', uid))));
+  return snaps.filter((s) => s.exists()).map((s) => s.data() as UserProfile);
+}
+
+export async function addTournamentOrganizer(
+  tournamentId: string,
+  uid: string,
+  currentOrganizerIds: string[]
+): Promise<string[]> {
+  const nextIds = Array.from(new Set([...currentOrganizerIds, uid]));
+  await updateTournament(tournamentId, { organizerIds: nextIds });
+  return nextIds;
+}
+
+export async function removeTournamentOrganizer(
+  tournamentId: string,
+  ownerId: string,
+  uidToRemove: string,
+  currentOrganizerIds: string[]
+): Promise<string[]> {
+  if (uidToRemove === ownerId) {
+    throw new Error('Tournament owner cannot be removed.');
+  }
+  const filtered = currentOrganizerIds.filter((id) => id !== uidToRemove);
+  const nextIds = Array.from(new Set([ownerId, ...filtered]));
+  await updateTournament(tournamentId, { organizerIds: nextIds });
+  return nextIds;
 }

@@ -1,16 +1,18 @@
 import { useState, type FormEvent } from 'react';
 import {
   DIVISION_LABELS,
-  findMatchingRulePresetId,
+  getDefaultTennisRules,
   TENNIS_RULE_PRESETS,
 } from '../../lib/sports/sportRegistry';
 import type {
   CategoryConfig,
   CategoryStageStatus,
   DivisionType,
-  ScoringMode,
+  FinalRulesScope,
+  TennisRulesConfig,
   TournamentFormat,
 } from '../../types/tournament';
+import { TennisRulesEditor } from './TennisRulesEditor';
 
 const CATEGORY_STATUS_OPTIONS: Array<{ value: CategoryStageStatus; label: string }> = [
   { value: 'draft', label: 'Draft' },
@@ -31,6 +33,7 @@ interface CategoryFormProps {
   initialName?: string;
   initialConfig?: CategoryConfig;
   initialStatus?: CategoryStageStatus;
+  defaultRules?: TennisRulesConfig;
   hasExistingDraw?: boolean;
   busy?: boolean;
   onCancel?: () => void;
@@ -42,25 +45,37 @@ export function CategoryForm({
   initialName,
   initialConfig,
   initialStatus,
+  defaultRules,
   hasExistingDraw = false,
   busy = false,
   onCancel,
   onSubmit,
 }: CategoryFormProps) {
   const initialDivision: DivisionType = initialConfig?.division ?? 'mens_singles';
-  const matchedPreset = initialConfig
-    ? findMatchingRulePresetId(initialConfig.rules)
-    : TENNIS_RULE_PRESETS[0].id;
+  const initialBaseRules: TennisRulesConfig =
+    initialConfig?.rules ?? defaultRules ?? getDefaultTennisRules();
+  const defaultFinalsPreset =
+    TENNIS_RULE_PRESETS.find((p) => p.id === 'best_of_3_super')?.rules ??
+    TENNIS_RULE_PRESETS[0].rules;
 
   const [name, setName] = useState(initialName ?? DIVISION_LABELS[initialDivision]);
   const [division, setDivision] = useState<DivisionType>(initialDivision);
   const [format, setFormat] = useState<TournamentFormat>(
     initialConfig?.format ?? 'pool_knockout'
   );
-  const [scoringMode, setScoringMode] = useState<ScoringMode>(
-    initialConfig?.rules.scoringMode ?? 'point'
+  const [rules, setRules] = useState<TennisRulesConfig>(initialBaseRules);
+  const [useFinalRules, setUseFinalRules] = useState<boolean>(
+    Boolean(initialConfig?.finalRules)
   );
-  const [presetId, setPresetId] = useState<string>(matchedPreset ?? 'custom');
+  const [finalRulesScope, setFinalRulesScope] = useState<FinalRulesScope>(
+    initialConfig?.finalRulesScope ?? 'final_only'
+  );
+  const [finalRules, setFinalRules] = useState<TennisRulesConfig>(
+    initialConfig?.finalRules ?? {
+      scoringMode: initialBaseRules.scoringMode,
+      ...defaultFinalsPreset,
+    }
+  );
   const [poolCount, setPoolCount] = useState<number>(
     initialConfig?.poolCount && initialConfig.poolCount > 0
       ? initialConfig.poolCount
@@ -90,22 +105,11 @@ export function CategoryForm({
     e.preventDefault();
     if (!name.trim()) return;
 
-    const baseRules =
-      presetId === 'custom' && initialConfig
-        ? {
-            setsToWin: initialConfig.rules.setsToWin,
-            gamesPerSet: initialConfig.rules.gamesPerSet,
-            tiebreakAt: initialConfig.rules.tiebreakAt,
-            noAd: initialConfig.rules.noAd,
-            superTiebreakFinalSet: initialConfig.rules.superTiebreakFinalSet,
-          }
-        : (TENNIS_RULE_PRESETS.find((p) => p.id === presetId) ?? TENNIS_RULE_PRESETS[0])
-            .rules;
-
     const config: CategoryConfig = {
       format,
       division,
-      rules: { ...baseRules, scoringMode },
+      rules,
+      ...(useFinalRules ? { finalRules, finalRulesScope } : {}),
       poolCount: format === 'pool_knockout' ? poolCount : 0,
       advancePerPool: format === 'pool_knockout' ? advancePerPool : 0,
       thirdPlaceMatch,
@@ -173,36 +177,50 @@ export function CategoryForm({
         </label>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <label className="space-y-1 text-[11px] font-semibold text-slate-500">
-          <span>Match Scoring</span>
-          <select
-            value={scoringMode}
-            onChange={(e) => setScoringMode(e.target.value as ScoringMode)}
-            className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-          >
-            <option value="point">Point-by-Point (0/15/30/40)</option>
-            <option value="game">Quick Game-by-Game</option>
-          </select>
+      {/* Regular Match Scoring Rules */}
+      <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-800/30">
+        <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+          Regular Match Scoring
+        </div>
+        <TennisRulesEditor value={rules} onChange={setRules} />
+      </div>
+
+      {/* Finals Scoring Override */}
+      <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-800/30">
+        <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+          <input
+            type="checkbox"
+            checked={useFinalRules}
+            onChange={(e) => setUseFinalRules(e.target.checked)}
+            className="h-4 w-4 rounded accent-emerald-600"
+          />
+          Use different scoring preset for Finals
         </label>
 
-        <label className="space-y-1 text-[11px] font-semibold text-slate-500">
-          <span>Tennis Rules</span>
-          <select
-            value={presetId}
-            onChange={(e) => setPresetId(e.target.value)}
-            className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-          >
-            {presetId === 'custom' && (
-              <option value="custom">Custom Rules (keep existing)</option>
-            )}
-            {TENNIS_RULE_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {useFinalRules && (
+          <div className="space-y-2.5 pt-1">
+            <label className="block space-y-1 text-[11px] font-semibold text-slate-500">
+              <span>Apply Finals Rules To</span>
+              <select
+                value={finalRulesScope}
+                onChange={(e) =>
+                  setFinalRulesScope(e.target.value as FinalRulesScope)
+                }
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              >
+                <option value="final_only">Final Match Only</option>
+                <option value="semis_and_final">Semifinals &amp; Final</option>
+              </select>
+            </label>
+
+            <TennisRulesEditor
+              value={finalRules}
+              onChange={setFinalRules}
+              scoringModeLabel="Finals Scoring Mode"
+              presetLabel="Finals Preset"
+            />
+          </div>
+        )}
       </div>
 
       {format === 'pool_knockout' && (

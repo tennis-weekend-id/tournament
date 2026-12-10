@@ -17,6 +17,11 @@ const serviceMocks = vi.hoisted(() => ({
   createCategory: vi.fn(),
   deleteTournament: vi.fn(),
   findUserByEmail: vi.fn(),
+  listHostEligibleUsers: vi.fn(),
+  getUsersByIds: vi.fn(),
+  addTournamentOrganizer: vi.fn(),
+  removeTournamentOrganizer: vi.fn(),
+  updateMatchRules: vi.fn(),
   commitCategoryDraw: vi.fn(),
   deleteCategoryDraw: vi.fn(),
   startLiveMatch: vi.fn(),
@@ -35,6 +40,11 @@ vi.mock('../../services/tournamentService', () => ({
   createCategory: serviceMocks.createCategory,
   deleteTournament: serviceMocks.deleteTournament,
   findUserByEmail: serviceMocks.findUserByEmail,
+  listHostEligibleUsers: serviceMocks.listHostEligibleUsers,
+  getUsersByIds: serviceMocks.getUsersByIds,
+  addTournamentOrganizer: serviceMocks.addTournamentOrganizer,
+  removeTournamentOrganizer: serviceMocks.removeTournamentOrganizer,
+  updateMatchRules: serviceMocks.updateMatchRules,
   addOrUpdateCategoryEntry: vi.fn(),
   appendKnockoutMatches: vi.fn(),
   commitCategoryDraw: serviceMocks.commitCategoryDraw,
@@ -117,6 +127,11 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
     serviceMocks.commitCategoryDraw.mockResolvedValue(undefined);
     serviceMocks.deleteCategoryDraw.mockResolvedValue(undefined);
     serviceMocks.startLiveMatch.mockResolvedValue(undefined);
+    serviceMocks.listHostEligibleUsers.mockResolvedValue([]);
+    serviceMocks.getUsersByIds.mockResolvedValue([]);
+    serviceMocks.addTournamentOrganizer.mockResolvedValue(['u1']);
+    serviceMocks.removeTournamentOrganizer.mockResolvedValue(['u1']);
+    serviceMocks.updateMatchRules.mockResolvedValue(undefined);
   });
 
   it('allows editing tournament details and saving changes', async () => {
@@ -439,5 +454,152 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
       );
     });
     expect(await screen.findByText('Live Scorer Route')).toBeTruthy();
+  });
+
+  it('manages co-organizers inside the Organizers tab on OrganizerTournamentPage', async () => {
+    serviceMocks.listHostEligibleUsers.mockResolvedValue([
+      {
+        uid: 'u1',
+        displayName: 'Owner Andi',
+        email: 'andi@club.test',
+        role: 'organizer',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        uid: 'u2',
+        displayName: 'CoHost Budi',
+        email: 'budi@club.test',
+        role: 'organizer',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+    serviceMocks.addTournamentOrganizer.mockResolvedValue(['u1', 'u2']);
+    serviceMocks.removeTournamentOrganizer.mockResolvedValue(['u1']);
+
+    render(
+      <MemoryRouter initialEntries={['/host/tournament/t1']}>
+        <Routes>
+          <Route
+            path="/host/tournament/:tournamentId"
+            element={<OrganizerTournamentPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Spring Classic')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Organizers \(1\)/ }));
+
+    expect(await screen.findByText('Owner Andi')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Remove Owner Andi' })).toBeNull();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add CoHost Budi' }));
+
+    await waitFor(() => {
+      expect(serviceMocks.addTournamentOrganizer).toHaveBeenCalledWith('t1', 'u2', ['u1']);
+    });
+    expect(await screen.findByText('Added CoHost Budi as co-organizer.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Organizers \(2\)/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove CoHost Budi' }));
+    await waitFor(() => {
+      expect(serviceMocks.removeTournamentOrganizer).toHaveBeenCalledWith('t1', 'u1', 'u2', ['u1', 'u2']);
+    });
+    expect(await screen.findByText('Removed CoHost Budi from this tournament.')).toBeTruthy();
+  });
+
+  it('supports Golden Point toggle, Finals preset override, and per-match rule override', async () => {
+    const categoryWithMatches: CategoryDoc = {
+      ...sampleCategory,
+      status: 'knockout',
+      matches: {
+        m1: {
+          id: 'm1',
+          stage: 'knockout',
+          round: 1,
+          roundLabel: 'Semifinals',
+          slot: 1,
+          p1Id: 'p1',
+          p2Id: 'p2',
+          p1Name: 'Alice',
+          p2Name: 'Bob',
+          status: 'scheduled',
+          sets: [],
+          updatedAt: 1000,
+        },
+        m2: {
+          id: 'm2',
+          stage: 'knockout',
+          round: 2,
+          roundLabel: 'Final',
+          slot: 1,
+          p1Id: null,
+          p2Id: null,
+          p1Name: 'TBD',
+          p2Name: 'TBD',
+          status: 'scheduled',
+          sets: [],
+          updatedAt: 1000,
+        },
+      },
+    };
+    serviceMocks.getCategoryDoc.mockResolvedValue(categoryWithMatches);
+
+    render(
+      <MemoryRouter initialEntries={['/host/tournament/t1/category/c1']}>
+        <Routes>
+          <Route
+            path="/host/tournament/:tournamentId/category/:categoryId"
+            element={<CategoryManagePage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Men's Singles")).toBeTruthy();
+
+    // Edit category to enable Golden Point and Finals override
+    fireEvent.click(screen.getByRole('button', { name: 'Edit category settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Golden Point (No-Ad)' }));
+    fireEvent.click(screen.getByLabelText('Use different scoring preset for Finals'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Category' }));
+
+    await waitFor(() => {
+      expect(serviceMocks.updateCategoryConfig).toHaveBeenCalledWith(
+        't1',
+        'c1',
+        "Men's Singles",
+        expect.objectContaining({
+          rules: expect.objectContaining({ noAd: true }),
+          finalRules: expect.objectContaining({ setsToWin: 2, noAd: false }),
+          finalRulesScope: 'final_only',
+        }),
+        'knockout'
+      );
+    });
+
+    // Switch to Matches tab: Final shows Finals Rule, Semifinals can be overridden dynamically
+    fireEvent.click(screen.getByRole('button', { name: /Matches \(2\)/ }));
+    expect(screen.getByText('Finals Rule')).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Adjust rules for Semifinals Alice vs Bob' })
+    );
+    fireEvent.change(screen.getByLabelText('Match Preset'), {
+      target: { value: 'short_set_4' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Match Rules' }));
+
+    await waitFor(() => {
+      expect(serviceMocks.updateMatchRules).toHaveBeenCalledWith(
+        't1',
+        'c1',
+        'm1',
+        expect.objectContaining({ gamesPerSet: 4, noAd: true })
+      );
+    });
+    expect(await screen.findByText('Custom Match')).toBeTruthy();
   });
 });

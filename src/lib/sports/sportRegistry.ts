@@ -1,4 +1,11 @@
-import type { DivisionType, SportId, TennisRulesConfig } from '../../types/tournament';
+import type {
+  CategoryDoc,
+  CompactMatch,
+  DivisionType,
+  FinalRulesScope,
+  SportId,
+  TennisRulesConfig,
+} from '../../types/tournament';
 
 export interface SportDefinition {
   id: SportId;
@@ -139,4 +146,52 @@ export function findMatchingRulePresetId(rules: TennisRulesConfig): string | nul
       p.rules.superTiebreakFinalSet === rules.superTiebreakFinalSet
   );
   return matched?.id ?? null;
+}
+
+export function getDefaultTennisRules(): TennisRulesConfig {
+  return {
+    scoringMode: 'point',
+    ...TENNIS_RULE_PRESETS[0].rules,
+  };
+}
+
+export function formatRulesSummary(rules: TennisRulesConfig): string {
+  const setsLabel =
+    rules.setsToWin === 1
+      ? `1 Set to ${rules.gamesPerSet}`
+      : rules.superTiebreakFinalSet
+        ? `Bo3 to ${rules.gamesPerSet} (10-pt STB)`
+        : `Bo3 to ${rules.gamesPerSet}`;
+
+  if (rules.scoringMode === 'game') {
+    return `Quick Game · ${setsLabel} · TB@${rules.tiebreakAt}`;
+  }
+
+  const deuceLabel = rules.noAd ? 'Golden Point' : 'Deuce';
+  return `${setsLabel} · TB@${rules.tiebreakAt} · ${deuceLabel}`;
+}
+
+export function isFinalsScopeMatch(
+  match: Pick<CompactMatch, 'roundLabel'>,
+  scope: FinalRulesScope = 'final_only'
+): boolean {
+  if (match.roundLabel === 'Final') return true;
+  if (scope === 'semis_and_final' && match.roundLabel === 'Semifinals') return true;
+  return false;
+}
+
+export function resolveMatchRules(
+  category: Pick<CategoryDoc, 'config'>,
+  match: Pick<CompactMatch, 'roundLabel' | 'rules'>
+): { rules: TennisRulesConfig; source: 'match' | 'finals' | 'category' } {
+  if (match.rules) {
+    return { rules: match.rules, source: 'match' };
+  }
+  if (
+    category.config.finalRules &&
+    isFinalsScopeMatch(match, category.config.finalRulesScope ?? 'final_only')
+  ) {
+    return { rules: category.config.finalRules, source: 'finals' };
+  }
+  return { rules: category.config.rules, source: 'category' };
 }
