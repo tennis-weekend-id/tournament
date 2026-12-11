@@ -1,5 +1,9 @@
 import { Link } from 'react-router-dom';
 import { MapPin } from 'lucide-react';
+import {
+  getDeuceMode,
+  isGoldenPointActive,
+} from '../../lib/tournament/tennisScoring';
 import type { LiveMatchDoc } from '../../types/tournament';
 import { MatchStatusPill, SportBadge } from './StatusPill';
 
@@ -10,13 +14,17 @@ interface LiveMatchCardProps {
 
 export function LiveMatchCard({ match, showTournamentTitle = true }: LiveMatchCardProps) {
   const isCalled = match.status === 'called';
+  const deuceMode = match.rules ? getDeuceMode(match.rules) : 'unlimited';
   const isGoldenPoint =
     match.scoringMode === 'point' &&
-    Boolean(match.rules?.noAd) &&
-    !match.inTiebreak &&
-    !match.isSuperTiebreak &&
-    match.points[0] === '40' &&
-    match.points[1] === '40';
+    Boolean(match.rules) &&
+    isGoldenPointActive(
+      match.rules,
+      match.points,
+      match.inTiebreak,
+      match.isSuperTiebreak,
+      match.deuceCount ?? 0
+    );
   const cardSurface = isCalled
     ? 'border-sky-400 bg-sky-50/25 ring-1 ring-sky-200 dark:border-sky-500 dark:bg-sky-950/30 dark:ring-sky-800/70'
     : 'border-emerald-200 bg-emerald-50/20 dark:border-emerald-800/70 dark:bg-emerald-950/25';
@@ -103,11 +111,15 @@ export function LiveMatchCard({ match, showTournamentTitle = true }: LiveMatchCa
             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
               GOLDEN POINT
             </span>
+          ) : match.scoringMode === 'point' && deuceMode === 'golden_point' ? (
+            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+              No-Ad
+            </span>
           ) : (
             match.scoringMode === 'point' &&
-            match.rules?.noAd && (
-              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
-                No-Ad
+            deuceMode === 'once' && (
+              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-950/50 dark:text-sky-300">
+                1x Deuce
               </span>
             )
           )}

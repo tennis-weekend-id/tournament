@@ -1,9 +1,10 @@
-import type { TennisRulesConfig } from '../../types/tournament';
+import type { DeuceMode, TennisRulesConfig } from '../../types/tournament';
 
 export interface TennisScoreState {
   sets: Array<[number, number]>;
   tiebreaks: Record<number, [number, number]>;
   points: [string, string];
+  deuceCount: number;
   server: 1 | 2;
   inTiebreak: boolean;
   isSuperTiebreak: boolean;
@@ -13,6 +14,35 @@ export interface TennisScoreState {
 
 const STANDARD_POINTS = ['0', '15', '30', '40'] as const;
 
+export function getDeuceMode(rules: TennisRulesConfig): DeuceMode {
+  if (rules.deuceMode) return rules.deuceMode;
+  return rules.noAd ? 'golden_point' : 'unlimited';
+}
+
+export function isTiebreakEnabled(rules: TennisRulesConfig): boolean {
+  if (typeof rules.tiebreakEnabled === 'boolean') return rules.tiebreakEnabled;
+  return rules.tiebreakAt > 0;
+}
+
+export function getTiebreakTargetPoints(rules: TennisRulesConfig): number {
+  return rules.tiebreakPoints ?? 7;
+}
+
+export function isGoldenPointActive(
+  rules: TennisRulesConfig,
+  points: [string, string],
+  inTiebreak: boolean,
+  isSuperTiebreak: boolean,
+  deuceCount = 0
+): boolean {
+  if (inTiebreak || isSuperTiebreak) return false;
+  if (points[0] !== '40' || points[1] !== '40') return false;
+  const mode = getDeuceMode(rules);
+  if (mode === 'golden_point') return true;
+  if (mode === 'once') return deuceCount >= 1;
+  return false;
+}
+
 export function createInitialScore(
   _rules: TennisRulesConfig,
   startingServer: 1 | 2 = 1
@@ -21,6 +51,7 @@ export function createInitialScore(
     sets: [[0, 0]],
     tiebreaks: {},
     points: ['0', '0'],
+    deuceCount: 0,
     server: startingServer,
     inTiebreak: false,
     isSuperTiebreak: false,
@@ -36,6 +67,7 @@ function cloneState(state: TennisScoreState): TennisScoreState {
       Object.entries(state.tiebreaks).map(([k, v]) => [Number(k), [v[0], v[1]] as [number, number]])
     ),
     points: [state.points[0], state.points[1]],
+    deuceCount: state.deuceCount ?? 0,
     server: state.server,
     inTiebreak: state.inTiebreak,
     isSuperTiebreak: state.isSuperTiebreak,
@@ -83,17 +115,23 @@ export function isSetFinished(
   const max = Math.max(g1, g2);
   const min = Math.min(g1, g2);
   const target = rules.gamesPerSet;
+
+  if (!isTiebreakEnabled(rules)) {
+    // No tiebreak: first player/team to reach gamesPerSet wins immediately (e.g. 6-5)
+    return max >= target;
+  }
+
   const tbTrigger = rules.tiebreakAt;
 
-  // Won via tiebreak (e.g., 7-6 when tbTrigger=6, 8-7 when tbTrigger=7, 4-3 when tbTrigger=3)
+  // Won via tiebreak (e.g., 7-6 when tbTrigger=6, 6-5 when tbTrigger=5, 5-4 when tbTrigger=4, 4-3 when tbTrigger=3)
   if (max === tbTrigger + 1 && min === tbTrigger) return true;
-  // Won by 2 clear games at or above target
+  // Won by 2 clear games at or above target (e.g., 7-5 for 6 games, 6-4 for 5 games, 5-3 for 4 games)
   if (max >= target && max - min >= 2) return true;
   return false;
 }
 
 function shouldStartTiebreak(g1: number, g2: number, rules: TennisRulesConfig): boolean {
-  return g1 === rules.tiebreakAt && g2 === rules.tiebreakAt;
+  return isTiebreakEnabled(rules) && g1 === rules.tiebreakAt && g2 === rules.tiebreakAt;
 }
 
 function toggleServer(server: 1 | 2): 1 | 2 {
@@ -160,7 +198,7 @@ export function awardPoint(
     next.tiebreaks[setIdx] = [tb[0], tb[1]];
     next.points = [String(tb[0]), String(tb[1])];
 
-    const targetPoints = next.isSuperTiebreak ? 10 : 7;
+    const targetPoints = next.isSuperTiebreak ? 10 : getTiebreakTargetPoints(rules);
     const totalPoints = tb[0] + tb[1];
 
     if (tb[wIdx] >= targetPoints && tb[wIdx] - tb[lIdx] >= 2) {
@@ -173,6 +211,7 @@ export function awardPoint(
       next.inTiebreak = false;
       next.isSuperTiebreak = false;
       next.points = ['0', '0'];
+      next.deuceCount = 0;
       next.server = toggleServer(next.server);
       return advanceAfterCompletedSet(next, rules);
     }
@@ -187,6 +226,7 @@ export function awardPoint(
   // Standard game point progression
   const currW = next.points[wIdx];
   const currL = next.points[lIdx];
+  const deuceMode = getDeuceMode(rules);
 
   let gameWon = false;
 
@@ -194,13 +234,14 @@ export function awardPoint(
     gameWon = true;
   } else if (currW === '40') {
     if (currL === '40') {
-      if (rules.noAd) {
+      if (deuceMode === 'golden_point' || (deuceMode === 'once' && next.deuceCount >= 1)) {
         gameWon = true;
       } else {
         next.points[wIdx] = 'AD';
       }
     } else if (currL === 'AD') {
       next.points[lIdx] = '40';
+      next.deuceCount += 1;
     } else {
       gameWon = true;
     }
@@ -213,6 +254,7 @@ export function awardPoint(
 
   // Game won
   next.points = ['0', '0'];
+  next.deuceCount = 0;
   next.sets[setIdx][wIdx] += 1;
   next.server = toggleServer(next.server);
 
@@ -238,7 +280,9 @@ export function adjustGame(
   delta: 1 | -1
 ): TennisScoreState {
   const next = cloneState(state);
-  if (delta === 1 && next.winner !== null) return state;
+  if (delta === 1 && (next.winner !== null || next.inTiebreak || next.isSuperTiebreak)) {
+    return state;
+  }
 
   const idx = player === 1 ? 0 : 1;
   let setIdx = next.sets.length - 1;
@@ -253,6 +297,7 @@ export function adjustGame(
     if (next.sets[setIdx][idx] <= 0) return state;
     next.sets[setIdx][idx] -= 1;
     delete next.tiebreaks[setIdx];
+    next.deuceCount = 0;
     next.winner = null;
     next.outcome = null;
     next.inTiebreak = shouldStartTiebreak(next.sets[setIdx][0], next.sets[setIdx][1], rules);
@@ -283,7 +328,14 @@ export function applyQuickTiebreak(
   tb1: number,
   tb2: number
 ): TennisScoreState {
-  if (tb1 === tb2 || Math.max(tb1, tb2) < 1) return state;
+  const targetPoints = state.isSuperTiebreak ? 10 : getTiebreakTargetPoints(rules);
+  if (
+    tb1 === tb2 ||
+    Math.max(tb1, tb2) < targetPoints ||
+    Math.abs(tb1 - tb2) < 2
+  ) {
+    return state;
+  }
   const next = cloneState(state);
   const setIdx = next.sets.length - 1;
   const winnerIdx = tb1 > tb2 ? 0 : 1;
@@ -298,6 +350,7 @@ export function applyQuickTiebreak(
   next.inTiebreak = false;
   next.isSuperTiebreak = false;
   next.points = ['0', '0'];
+  next.deuceCount = 0;
   return advanceAfterCompletedSet(next, rules);
 }
 

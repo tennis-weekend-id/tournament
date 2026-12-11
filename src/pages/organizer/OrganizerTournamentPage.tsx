@@ -16,12 +16,14 @@ import {
   type CategoryFormValues,
 } from '../../components/organizer/CategoryForm';
 import { CoOrganizersTab } from '../../components/organizer/CoOrganizersTab';
-import { TennisRulesEditor } from '../../components/organizer/TennisRulesEditor';
+import { TournamentScoringSection } from '../../components/organizer/TournamentScoringSection';
 import {
   formatRulesSummary,
   getDefaultTennisRules,
+  TENNIS_RULE_PRESETS,
 } from '../../lib/sports/sportRegistry';
 import {
+  applyTournamentScoringDefaultsToCategories,
   createCategory,
   deleteTournament,
   getCategoryDoc,
@@ -32,6 +34,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import type {
   CategoryDoc,
+  FinalRulesScope,
   TennisRulesConfig,
   Tournament,
   TournamentStatus,
@@ -58,10 +61,22 @@ export function OrganizerTournamentPage() {
   const [editStartDate, setEditStartDate] = useState('');
   const [editEndDate, setEditEndDate] = useState('');
   const [courtsText, setCourtsText] = useState('');
+  const defaultFinalsPreset =
+    TENNIS_RULE_PRESETS.find((p) => p.id === 'best_of_3_super')?.rules ??
+    TENNIS_RULE_PRESETS[0].rules;
   const [useDefaultRules, setUseDefaultRules] = useState(false);
   const [editDefaultRules, setEditDefaultRules] = useState<TennisRulesConfig>(
     getDefaultTennisRules()
   );
+  const [useDefaultFinalRules, setUseDefaultFinalRules] = useState(false);
+  const [editDefaultFinalRules, setEditDefaultFinalRules] =
+    useState<TennisRulesConfig>({
+      scoringMode: 'point',
+      ...defaultFinalsPreset,
+    });
+  const [editDefaultFinalRulesScope, setEditDefaultFinalRulesScope] =
+    useState<FinalRulesScope>('final_only');
+  const [applyScoringToExisting, setApplyScoringToExisting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -80,6 +95,15 @@ export function OrganizerTournamentPage() {
     setCourtsText(t.courts.join(', '));
     setUseDefaultRules(Boolean(t.defaultRules));
     setEditDefaultRules(t.defaultRules ?? getDefaultTennisRules());
+    setUseDefaultFinalRules(Boolean(t.defaultFinalRules));
+    setEditDefaultFinalRules(
+      t.defaultFinalRules ?? {
+        scoringMode: t.defaultRules?.scoringMode ?? 'point',
+        ...defaultFinalsPreset,
+      }
+    );
+    setEditDefaultFinalRulesScope(t.defaultFinalRulesScope ?? 'final_only');
+    setApplyScoringToExisting(false);
   };
 
   const load = async () => {
@@ -126,6 +150,10 @@ export function OrganizerTournamentPage() {
     const trimmedCity = editCity.trim() || undefined;
     const trimmedDescription = editDescription.trim() || undefined;
     const nextDefaultRules = useDefaultRules ? editDefaultRules : undefined;
+    const nextDefaultFinalRules =
+      useDefaultRules && useDefaultFinalRules ? editDefaultFinalRules : undefined;
+    const nextDefaultFinalRulesScope =
+      useDefaultRules && useDefaultFinalRules ? editDefaultFinalRulesScope : undefined;
 
     setBusy(true);
     setErrorMsg(null);
@@ -140,7 +168,28 @@ export function OrganizerTournamentPage() {
         endDate: editEndDate,
         courts: nextCourts,
         defaultRules: nextDefaultRules,
+        defaultFinalRules: nextDefaultFinalRules,
+        defaultFinalRulesScope: nextDefaultFinalRulesScope,
       });
+
+      let nextSummaries = tournament.categorySummaries;
+      if (
+        applyScoringToExisting &&
+        nextDefaultRules &&
+        tournament.categorySummaries.length > 0
+      ) {
+        await applyTournamentScoringDefaultsToCategories(
+          tournament.id,
+          nextDefaultRules,
+          nextDefaultFinalRules,
+          nextDefaultFinalRulesScope
+        );
+        nextSummaries = tournament.categorySummaries.map((s) => ({
+          ...s,
+          scoringMode: nextDefaultRules.scoringMode,
+        }));
+      }
+
       setTournament({
         ...tournament,
         title: trimmedTitle,
@@ -151,10 +200,17 @@ export function OrganizerTournamentPage() {
         endDate: editEndDate,
         courts: nextCourts,
         defaultRules: nextDefaultRules,
+        defaultFinalRules: nextDefaultFinalRules,
+        defaultFinalRulesScope: nextDefaultFinalRulesScope,
+        categorySummaries: nextSummaries,
       });
       setCourtsText(nextCourts.join(', '));
       setEditingTournament(false);
-      setStatusMsg('Tournament details updated.');
+      setStatusMsg(
+        applyScoringToExisting && nextDefaultRules
+          ? 'Tournament details & category scoring rules updated.'
+          : 'Tournament details updated.'
+      );
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -441,25 +497,21 @@ export function OrganizerTournamentPage() {
                 className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
             </label>
-            <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                <input
-                  type="checkbox"
-                  checked={useDefaultRules}
-                  onChange={(e) => setUseDefaultRules(e.target.checked)}
-                  className="h-4 w-4 rounded accent-emerald-600"
-                />
-                Default scoring preset for new categories
-              </label>
-              {useDefaultRules && (
-                <TennisRulesEditor
-                  value={editDefaultRules}
-                  onChange={setEditDefaultRules}
-                  scoringModeLabel="Default Scoring Mode"
-                  presetLabel="Default Preset"
-                />
-              )}
-            </div>
+            <TournamentScoringSection
+              useDefaultRules={useDefaultRules}
+              onToggleDefaultRules={setUseDefaultRules}
+              defaultRules={editDefaultRules}
+              onChangeDefaultRules={setEditDefaultRules}
+              useDefaultFinalRules={useDefaultFinalRules}
+              onToggleDefaultFinalRules={setUseDefaultFinalRules}
+              defaultFinalRules={editDefaultFinalRules}
+              onChangeDefaultFinalRules={setEditDefaultFinalRules}
+              defaultFinalRulesScope={editDefaultFinalRulesScope}
+              onChangeDefaultFinalRulesScope={setEditDefaultFinalRulesScope}
+              existingCategoryCount={tournament.categorySummaries.length}
+              applyToExisting={applyScoringToExisting}
+              onToggleApplyToExisting={setApplyScoringToExisting}
+            />
             <div className="flex gap-2">
               <button
                 type="button"
@@ -530,8 +582,23 @@ export function OrganizerTournamentPage() {
         )}
 
         {tournament.defaultRules && !editingTournament && (
-          <div className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
-            Default preset: <span className="font-bold">{formatRulesSummary(tournament.defaultRules)}</span>
+          <div className="space-y-1 rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+            <div>
+              Default preset (R32–QF):{' '}
+              <span className="font-bold">{formatRulesSummary(tournament.defaultRules)}</span>
+            </div>
+            {tournament.defaultFinalRules && (
+              <div>
+                Finals preset (
+                {tournament.defaultFinalRulesScope === 'semis_and_final'
+                  ? 'Semis & Final'
+                  : 'Final only'}
+                ):{' '}
+                <span className="font-bold">
+                  {formatRulesSummary(tournament.defaultFinalRules)}
+                </span>
+              </div>
+            )}
           </div>
         )}
 
@@ -610,6 +677,8 @@ export function OrganizerTournamentPage() {
             <CategoryForm
               mode="create"
               defaultRules={tournament.defaultRules}
+              defaultFinalRules={tournament.defaultFinalRules}
+              defaultFinalRulesScope={tournament.defaultFinalRulesScope}
               busy={busy}
               onCancel={() => setShowAddCat(false)}
               onSubmit={handleCreateCategory}

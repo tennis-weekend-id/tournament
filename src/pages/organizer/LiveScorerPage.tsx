@@ -20,6 +20,9 @@ import {
   awardPoint,
   finishSpecialMatch,
   formatScoreSummary,
+  getDeuceMode,
+  getTiebreakTargetPoints,
+  isGoldenPointActive,
   type TennisScoreState,
 } from '../../lib/tournament/tennisScoring';
 import {
@@ -46,6 +49,7 @@ export function LiveScorerPage() {
   const [score, setScore] = useState<TennisScoreState | null>(null);
   const [undoStack, setUndoStack] = useState<TennisScoreState[]>([]);
   const [tbInput, setTbInput] = useState<[string, string]>(['7', '5']);
+  const [tbError, setTbError] = useState<string | null>(null);
   const [showSpecialModal, setShowSpecialModal] = useState(false);
   const [busy, setBusy] = useState(false);
   const initializedRef = useRef(false);
@@ -82,12 +86,17 @@ export function LiveScorerPage() {
           sets: doc.sets.length ? doc.sets : [[0, 0]],
           tiebreaks: doc.tiebreaks ?? {},
           points: doc.points ?? ['0', '0'],
+          deuceCount: doc.deuceCount ?? 0,
           server: doc.server ?? 1,
           inTiebreak: doc.inTiebreak ?? false,
           isSuperTiebreak: doc.isSuperTiebreak ?? false,
           winner: null,
           outcome: null,
         });
+        const initialTbTarget = doc.isSuperTiebreak
+          ? 10
+          : getTiebreakTargetPoints(doc.rules);
+        setTbInput([String(initialTbTarget), String(initialTbTarget - 2)]);
       }
     });
     return () => unsub();
@@ -104,6 +113,7 @@ export function LiveScorerPage() {
       sets: next.sets,
       tiebreaks: next.tiebreaks,
       points: next.points,
+      deuceCount: next.deuceCount,
       inTiebreak: next.inTiebreak,
       isSuperTiebreak: next.isSuperTiebreak,
     });
@@ -124,14 +134,37 @@ export function LiveScorerPage() {
 
   const handleGameDelta = (player: 1 | 2, delta: 1 | -1) => {
     if (!score || !liveDoc) return;
+    setTbError(null);
     const next = adjustGame(score, liveDoc.rules, player, delta);
+    if (next !== score && (next.inTiebreak || next.isSuperTiebreak)) {
+      const target = next.isSuperTiebreak
+        ? 10
+        : getTiebreakTargetPoints(liveDoc.rules);
+      setTbInput([String(target), String(target - 2)]);
+    }
     void pushNextState(next);
   };
 
   const handleApplyQuickTiebreak = () => {
     if (!score || !liveDoc) return;
-    const a = Number.parseInt(tbInput[0], 10) || 0;
-    const b = Number.parseInt(tbInput[1], 10) || 0;
+    const a = Number.parseInt(tbInput[0], 10);
+    const b = Number.parseInt(tbInput[1], 10);
+    const target = score.isSuperTiebreak
+      ? 10
+      : getTiebreakTargetPoints(liveDoc.rules);
+    if (
+      !Number.isFinite(a) ||
+      !Number.isFinite(b) ||
+      a === b ||
+      Math.max(a, b) < target ||
+      Math.abs(a - b) < 2
+    ) {
+      setTbError(
+        `Winner must reach at least ${target} pts and lead by 2 (e.g. ${target}-${target - 2}).`
+      );
+      return;
+    }
+    setTbError(null);
     const next = applyQuickTiebreak(score, liveDoc.rules, a, b);
     void pushNextState(next);
   };
@@ -226,14 +259,27 @@ export function LiveScorerPage() {
   }
 
   const isPointMode = liveDoc.scoringMode === 'point';
+  const tbTarget = getTiebreakTargetPoints(liveDoc.rules);
+  const deuceMode = getDeuceMode(liveDoc.rules);
   const isGoldenPointNow =
     isPointMode &&
-    liveDoc.rules.noAd &&
+    score.winner === null &&
+    isGoldenPointActive(
+      liveDoc.rules,
+      score.points,
+      score.inTiebreak,
+      score.isSuperTiebreak,
+      score.deuceCount
+    );
+  const isFirstOnceDeuce =
+    isPointMode &&
+    deuceMode === 'once' &&
     !score.inTiebreak &&
     !score.isSuperTiebreak &&
     score.winner === null &&
     score.points[0] === '40' &&
-    score.points[1] === '40';
+    score.points[1] === '40' &&
+    score.deuceCount === 0;
 
   return (
     <div className="space-y-4">
@@ -312,7 +358,14 @@ export function LiveScorerPage() {
 
         {(score.inTiebreak || score.isSuperTiebreak) && (
           <div className="mt-2.5 text-center text-xs font-bold text-amber-700 dark:text-amber-400">
-            {score.isSuperTiebreak ? 'MATCH SUPER TIEBREAK (10 pts)' : 'SET TIEBREAK (7 pts)'}
+            {score.isSuperTiebreak
+              ? 'MATCH SUPER TIEBREAK (10 pts, win by 2)'
+              : `SET TIEBREAK (${tbTarget} pts, win by 2)`}
+          </div>
+        )}
+        {isFirstOnceDeuce && (
+          <div className="mt-2.5 rounded-xl bg-sky-50 px-3 py-1.5 text-center text-xs font-extrabold tracking-wide text-sky-800 dark:bg-sky-950/50 dark:text-sky-300">
+            DEUCE (1x Advantage) — Next 40–40 will be Golden Point
           </div>
         )}
         {isGoldenPointNow && (
@@ -383,8 +436,9 @@ export function LiveScorerPage() {
                     </span>
                     <button
                       type="button"
+                      disabled={score.inTiebreak || score.isSuperTiebreak}
                       onClick={() => handleGameDelta(playerNum, 1)}
-                      className="flex min-h-[64px] w-full items-center justify-center gap-1 rounded-2xl bg-emerald-600 text-sm font-extrabold text-white active:scale-[0.97]"
+                      className="flex min-h-[64px] w-full items-center justify-center gap-1 rounded-2xl bg-emerald-600 text-sm font-extrabold text-white active:scale-[0.97] disabled:opacity-40"
                     >
                       <Plus className="h-5 w-5" /> Game
                     </button>
@@ -401,7 +455,9 @@ export function LiveScorerPage() {
 
               {(score.inTiebreak || score.isSuperTiebreak) && (
                 <div className="rounded-2xl border border-amber-300 bg-amber-50/60 p-3.5 dark:border-amber-700/80 dark:bg-amber-950/30">
-                  <div className="text-xs font-bold">Enter Tiebreak Score</div>
+                  <div className="text-xs font-bold">
+                    Enter Tiebreak Score ({score.isSuperTiebreak ? 10 : tbTarget} pts, win by 2)
+                  </div>
                   <div className="mt-2 flex items-center gap-2">
                     <input
                       type="number"
@@ -426,6 +482,11 @@ export function LiveScorerPage() {
                       Save TB
                     </button>
                   </div>
+                  {tbError && (
+                    <p className="mt-1.5 text-[11px] font-semibold text-rose-700 dark:text-rose-400">
+                      {tbError}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

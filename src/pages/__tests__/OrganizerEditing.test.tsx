@@ -14,6 +14,7 @@ const serviceMocks = vi.hoisted(() => ({
   getCategoryDoc: vi.fn(),
   updateTournament: vi.fn(),
   updateCategoryConfig: vi.fn(),
+  applyTournamentScoringDefaultsToCategories: vi.fn(),
   createCategory: vi.fn(),
   deleteTournament: vi.fn(),
   findUserByEmail: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('../../services/tournamentService', () => ({
   getCategoryDoc: serviceMocks.getCategoryDoc,
   updateTournament: serviceMocks.updateTournament,
   updateCategoryConfig: serviceMocks.updateCategoryConfig,
+  applyTournamentScoringDefaultsToCategories: serviceMocks.applyTournamentScoringDefaultsToCategories,
   createCategory: serviceMocks.createCategory,
   deleteTournament: serviceMocks.deleteTournament,
   findUserByEmail: serviceMocks.findUserByEmail,
@@ -99,9 +101,12 @@ const sampleCategory: CategoryDoc = {
     rules: {
       scoringMode: 'point',
       setsToWin: 1,
-      gamesPerSet: 8,
-      tiebreakAt: 7,
+      gamesPerSet: 6,
+      tiebreakEnabled: true,
+      tiebreakAt: 6,
+      tiebreakPoints: 7,
       noAd: false,
+      deuceMode: 'unlimited',
       superTiebreakFinalSet: false,
     },
     poolCount: 2,
@@ -124,6 +129,7 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
     serviceMocks.getCategoryDoc.mockResolvedValue(sampleCategory);
     serviceMocks.updateTournament.mockResolvedValue(undefined);
     serviceMocks.updateCategoryConfig.mockResolvedValue(undefined);
+    serviceMocks.applyTournamentScoringDefaultsToCategories.mockResolvedValue(undefined);
     serviceMocks.commitCategoryDraw.mockResolvedValue(undefined);
     serviceMocks.deleteCategoryDraw.mockResolvedValue(undefined);
     serviceMocks.startLiveMatch.mockResolvedValue(undefined);
@@ -562,7 +568,7 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
 
     // Edit category to enable Golden Point and Finals override
     fireEvent.click(screen.getByRole('button', { name: 'Edit category settings' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Golden Point (No-Ad)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Golden Point' }));
     fireEvent.click(screen.getByLabelText('Use different scoring preset for Finals'));
     fireEvent.click(screen.getByRole('button', { name: 'Save Category' }));
 
@@ -572,7 +578,7 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
         'c1',
         "Men's Singles",
         expect.objectContaining({
-          rules: expect.objectContaining({ noAd: true }),
+          rules: expect.objectContaining({ noAd: true, deuceMode: 'golden_point' }),
           finalRules: expect.objectContaining({ setsToWin: 2, noAd: false }),
           finalRulesScope: 'final_only',
         }),
@@ -597,9 +603,75 @@ describe('OrganizerTournamentPage & CategoryManagePage editing', () => {
         't1',
         'c1',
         'm1',
-        expect.objectContaining({ gamesPerSet: 4, noAd: true })
+        expect.objectContaining({ gamesPerSet: 4, noAd: true, tiebreakPoints: 5 })
       );
     });
     expect(await screen.findByText('Custom Match')).toBeTruthy();
+  });
+
+  it('allows configuring tournament-level R32–QF & Semis/Finals scoring and applying to existing categories', async () => {
+    render(
+      <MemoryRouter initialEntries={['/host/tournament/t1']}>
+        <Routes>
+          <Route
+            path="/host/tournament/:tournamentId"
+            element={<OrganizerTournamentPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Spring Classic')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit tournament details' }));
+
+    fireEvent.click(
+      screen.getByLabelText('Set tournament scoring preset (Pool & R32–Quarterfinals)')
+    );
+    fireEvent.change(screen.getByLabelText('Games / Set'), {
+      target: { value: '5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '1x Deuce' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No Tiebreak (First to 5)' }));
+
+    fireEvent.click(
+      screen.getByLabelText('Use different scoring preset for Semis / Finals')
+    );
+    fireEvent.change(screen.getByLabelText('Apply Finals Rules To'), {
+      target: { value: 'semis_and_final' },
+    });
+    fireEvent.click(
+      screen.getByLabelText('Apply these scoring rules to all existing categories (1)')
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => {
+      expect(serviceMocks.updateTournament).toHaveBeenCalledWith(
+        't1',
+        expect.objectContaining({
+          defaultRules: expect.objectContaining({
+            gamesPerSet: 5,
+            deuceMode: 'once',
+            tiebreakEnabled: false,
+          }),
+          defaultFinalRules: expect.objectContaining({
+            setsToWin: 2,
+          }),
+          defaultFinalRulesScope: 'semis_and_final',
+        })
+      );
+      expect(
+        serviceMocks.applyTournamentScoringDefaultsToCategories
+      ).toHaveBeenCalledWith(
+        't1',
+        expect.objectContaining({
+          gamesPerSet: 5,
+          deuceMode: 'once',
+          tiebreakEnabled: false,
+        }),
+        expect.objectContaining({ setsToWin: 2 }),
+        'semis_and_final'
+      );
+    });
   });
 });

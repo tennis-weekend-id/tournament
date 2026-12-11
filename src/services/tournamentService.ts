@@ -28,6 +28,7 @@ import type {
   CategoryStageStatus,
   CategorySummary,
   CompactMatch,
+  FinalRulesScope,
   LiveMatchDoc,
   PoolGroup,
   TennisRulesConfig,
@@ -36,10 +37,20 @@ import type {
   UserRole,
 } from '../types/tournament';
 
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return (
+    val !== null &&
+    typeof val === 'object' &&
+    !Array.isArray(val) &&
+    Object.getPrototypeOf(val) === Object.prototype
+  );
+}
+
 function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) out[k] = v;
+    if (v === undefined) continue;
+    out[k] = isPlainObject(v) ? stripUndefined(v) : v;
   }
   return out as T;
 }
@@ -247,7 +258,19 @@ export async function updateTournament(
   patch: Partial<
     Pick<
       Tournament,
-      'title' | 'venue' | 'city' | 'description' | 'startDate' | 'endDate' | 'status' | 'visibility' | 'courts' | 'organizerIds' | 'defaultRules'
+      | 'title'
+      | 'venue'
+      | 'city'
+      | 'description'
+      | 'startDate'
+      | 'endDate'
+      | 'status'
+      | 'visibility'
+      | 'courts'
+      | 'organizerIds'
+      | 'defaultRules'
+      | 'defaultFinalRules'
+      | 'defaultFinalRulesScope'
     >
   >
 ): Promise<void> {
@@ -255,17 +278,68 @@ export async function updateTournament(
   const payload: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) {
-      if (k === 'city' || k === 'description' || k === 'defaultRules') {
+      if (
+        k === 'city' ||
+        k === 'description' ||
+        k === 'defaultRules' ||
+        k === 'defaultFinalRules' ||
+        k === 'defaultFinalRulesScope'
+      ) {
         payload[k] = deleteField();
       }
     } else {
-      payload[k] = v;
+      payload[k] = isPlainObject(v) ? stripUndefined(v) : v;
     }
   }
   await updateDoc(doc(db, 'tournaments', tournamentId), {
     ...payload,
     updatedAt: Date.now(),
   });
+}
+
+export async function applyTournamentScoringDefaultsToCategories(
+  tournamentId: string,
+  rules: TennisRulesConfig,
+  finalRules?: TennisRulesConfig,
+  finalRulesScope?: FinalRulesScope
+): Promise<void> {
+  const db = requireDb();
+  const now = Date.now();
+  const cleanRules = stripUndefined(rules as unknown as Record<string, unknown>);
+  const cleanFinalRules = finalRules
+    ? stripUndefined(finalRules as unknown as Record<string, unknown>)
+    : null;
+
+  const [catsSnap, tSnap] = await Promise.all([
+    getDocs(collection(db, 'tournaments', tournamentId, 'categories')),
+    getDoc(doc(db, 'tournaments', tournamentId)),
+  ]);
+
+  const batch = writeBatch(db);
+  for (const catDoc of catsSnap.docs) {
+    batch.update(catDoc.ref, {
+      'config.rules': cleanRules,
+      'config.finalRules': cleanFinalRules ?? deleteField(),
+      'config.finalRulesScope': cleanFinalRules
+        ? (finalRulesScope ?? 'final_only')
+        : deleteField(),
+      updatedAt: now,
+    });
+  }
+
+  if (tSnap.exists()) {
+    const t = tSnap.data() as Tournament;
+    const nextSummaries = (t.categorySummaries ?? []).map((s) => ({
+      ...s,
+      scoringMode: rules.scoringMode,
+    }));
+    batch.update(doc(db, 'tournaments', tournamentId), {
+      categorySummaries: nextSummaries,
+      updatedAt: now,
+    });
+  }
+
+  await batch.commit();
 }
 
 export async function deleteTournament(tournamentId: string): Promise<void> {
@@ -534,6 +608,7 @@ export async function startLiveMatch(
     sets: match.sets.length ? match.sets : [[0, 0]],
     ...(match.tiebreaks ? { tiebreaks: match.tiebreaks } : {}),
     points: ['0', '0'],
+    deuceCount: 0,
     inTiebreak: false,
     isSuperTiebreak: false,
     updatedAt: now,
@@ -580,7 +655,15 @@ export async function updateLiveMatchScore(
   patch: Partial<
     Pick<
       LiveMatchDoc,
-      'status' | 'court' | 'server' | 'sets' | 'tiebreaks' | 'points' | 'inTiebreak' | 'isSuperTiebreak'
+      | 'status'
+      | 'court'
+      | 'server'
+      | 'sets'
+      | 'tiebreaks'
+      | 'points'
+      | 'deuceCount'
+      | 'inTiebreak'
+      | 'isSuperTiebreak'
     >
   >
 ): Promise<void> {

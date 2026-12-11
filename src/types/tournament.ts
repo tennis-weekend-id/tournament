@@ -43,12 +43,19 @@ export type MatchStatus =
   | 'walkover'
   | 'retired';
 
+export type DeuceMode = 'golden_point' | 'once' | 'unlimited';
+
+export type TiebreakPoints = 5 | 7 | 10;
+
 export interface TennisRulesConfig {
   scoringMode: ScoringMode;
   setsToWin: 1 | 2;
-  gamesPerSet: 4 | 6 | 8;
+  gamesPerSet: 4 | 5 | 6;
+  tiebreakEnabled?: boolean;
   tiebreakAt: number;
+  tiebreakPoints?: TiebreakPoints;
   noAd: boolean;
+  deuceMode?: DeuceMode;
   superTiebreakFinalSet: boolean;
 }
 
@@ -91,6 +98,8 @@ export interface Tournament {
   organizerIds: string[];
   courts: string[];
   defaultRules?: TennisRulesConfig;
+  defaultFinalRules?: TennisRulesConfig;
+  defaultFinalRulesScope?: FinalRulesScope;
   categorySummaries: CategorySummary[];
   liveMatchCount: number;
   createdAt: number;
@@ -173,6 +182,7 @@ export interface LiveMatchDoc {
   sets: Array<[number, number]>;
   tiebreaks?: Record<number, [number, number]>;
   points: [string, string];
+  deuceCount?: number;
   inTiebreak: boolean;
   isSuperTiebreak: boolean;
   updatedAt: number;

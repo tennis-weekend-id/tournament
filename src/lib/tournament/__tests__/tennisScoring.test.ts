@@ -6,6 +6,7 @@ import {
   createInitialScore,
   finishSpecialMatch,
   formatScoreSummary,
+  isGoldenPointActive,
 } from '../tennisScoring';
 import type { TennisRulesConfig } from '../../../types/tournament';
 
@@ -144,5 +145,124 @@ describe('tennisScoring', () => {
     s = finishSpecialMatch(s, 'walkover', 2);
     expect(s.winner).toBe(2);
     expect(s.outcome).toBe('walkover');
+  });
+
+  it('supports 1x Deuce then Golden Point', () => {
+    const onceRules: TennisRulesConfig = {
+      ...stdSetRules,
+      deuceMode: 'once',
+      noAd: false,
+    };
+    let s = createInitialScore(onceRules, 1);
+    for (let i = 0; i < 3; i++) s = awardPoint(s, onceRules, 1);
+    for (let i = 0; i < 3; i++) s = awardPoint(s, onceRules, 2);
+    expect(s.points).toEqual(['40', '40']);
+    expect(s.deuceCount).toBe(0);
+    expect(isGoldenPointActive(onceRules, s.points, false, false, s.deuceCount)).toBe(false);
+
+    // 1st deuce plays Advantage
+    s = awardPoint(s, onceRules, 1);
+    expect(s.points).toEqual(['AD', '40']);
+    // Back to 40-40 -> now Golden Point!
+    s = awardPoint(s, onceRules, 2);
+    expect(s.points).toEqual(['40', '40']);
+    expect(s.deuceCount).toBe(1);
+    expect(isGoldenPointActive(onceRules, s.points, false, false, s.deuceCount)).toBe(true);
+
+    // Next point wins game immediately
+    s = awardPoint(s, onceRules, 2);
+    expect(s.sets).toEqual([[0, 1]]);
+    expect(s.deuceCount).toBe(0);
+  });
+
+  it('supports No Tiebreak (first to N wins, e.g. 6-5 or 5-4 or 4-3)', () => {
+    const noTb6: TennisRulesConfig = {
+      ...stdSetRules,
+      gamesPerSet: 6,
+      tiebreakEnabled: false,
+      tiebreakAt: 0,
+    };
+    let s = createInitialScore({ ...noTb6, scoringMode: 'game' }, 1);
+    for (let i = 0; i < 5; i++) {
+      s = adjustGame(s, noTb6, 1, 1);
+      s = adjustGame(s, noTb6, 2, 1);
+    }
+    expect(s.sets).toEqual([[5, 5]]);
+    expect(s.inTiebreak).toBe(false);
+    expect(s.winner).toBeNull();
+
+    // Player 2 reaches 6 first -> wins 5-6 immediately
+    s = adjustGame(s, noTb6, 2, 1);
+    expect(s.sets).toEqual([[5, 6]]);
+    expect(s.winner).toBe(2);
+    expect(s.inTiebreak).toBe(false);
+  });
+
+  it('requires win-by-2 or tiebreak when tiebreak is enabled for 5-game set (e.g. 6-4 or 6-5 TB)', () => {
+    const set5Tb: TennisRulesConfig = {
+      scoringMode: 'game',
+      setsToWin: 1,
+      gamesPerSet: 5,
+      tiebreakEnabled: true,
+      tiebreakAt: 5,
+      tiebreakPoints: 5,
+      noAd: false,
+      deuceMode: 'once',
+      superTiebreakFinalSet: false,
+    };
+
+    // 4-4 -> 5-4 does not finish; 6-4 finishes
+    let s = createInitialScore(set5Tb, 1);
+    for (let i = 0; i < 4; i++) {
+      s = adjustGame(s, set5Tb, 1, 1);
+      s = adjustGame(s, set5Tb, 2, 1);
+    }
+    s = adjustGame(s, set5Tb, 1, 1);
+    expect(s.sets).toEqual([[5, 4]]);
+    expect(s.winner).toBeNull();
+    s = adjustGame(s, set5Tb, 1, 1);
+    expect(s.sets).toEqual([[6, 4]]);
+    expect(s.winner).toBe(1);
+
+    // 5-5 triggers 5-pt tiebreak (win by 2)
+    let tbMatch = createInitialScore({ ...set5Tb, scoringMode: 'point' }, 1);
+    for (let i = 0; i < 5; i++) {
+      tbMatch = winGame(tbMatch, set5Tb, 1);
+      tbMatch = winGame(tbMatch, set5Tb, 2);
+    }
+    expect(tbMatch.inTiebreak).toBe(true);
+    for (let i = 0; i < 4; i++) tbMatch = awardPoint(tbMatch, set5Tb, 1);
+    for (let i = 0; i < 4; i++) tbMatch = awardPoint(tbMatch, set5Tb, 2);
+    // 4-4 in 5-pt TB -> 5-4 does NOT win yet (must lead by 2)
+    tbMatch = awardPoint(tbMatch, set5Tb, 1);
+    expect(tbMatch.winner).toBeNull();
+    tbMatch = awardPoint(tbMatch, set5Tb, 1);
+    expect(tbMatch.winner).toBe(1);
+    expect(tbMatch.sets).toEqual([[6, 5]]);
+    expect(tbMatch.tiebreaks[0]).toEqual([6, 4]);
+  });
+
+  it('supports 10-pt set tiebreak and blocks +Game bypass while inTiebreak', () => {
+    const tb10Rules: TennisRulesConfig = {
+      ...stdSetRules,
+      scoringMode: 'game',
+      tiebreakEnabled: true,
+      tiebreakAt: 6,
+      tiebreakPoints: 10,
+    };
+    let s = createInitialScore(tb10Rules, 1);
+    for (let i = 0; i < 6; i++) {
+      s = adjustGame(s, tb10Rules, 1, 1);
+      s = adjustGame(s, tb10Rules, 2, 1);
+    }
+    expect(s.inTiebreak).toBe(true);
+    // +1 Game should not bypass tiebreak
+    expect(adjustGame(s, tb10Rules, 1, 1)).toBe(s);
+    // 7-5 is rejected for 10-pt tiebreak
+    expect(applyQuickTiebreak(s, tb10Rules, 7, 5)).toBe(s);
+    // 10-8 is accepted
+    s = applyQuickTiebreak(s, tb10Rules, 10, 8);
+    expect(s.winner).toBe(1);
+    expect(formatScoreSummary(s.sets, s.tiebreaks)).toBe('7-6(8)');
   });
 });

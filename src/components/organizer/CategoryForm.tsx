@@ -34,6 +34,8 @@ interface CategoryFormProps {
   initialConfig?: CategoryConfig;
   initialStatus?: CategoryStageStatus;
   defaultRules?: TennisRulesConfig;
+  defaultFinalRules?: TennisRulesConfig;
+  defaultFinalRulesScope?: FinalRulesScope;
   hasExistingDraw?: boolean;
   busy?: boolean;
   onCancel?: () => void;
@@ -46,6 +48,8 @@ export function CategoryForm({
   initialConfig,
   initialStatus,
   defaultRules,
+  defaultFinalRules,
+  defaultFinalRulesScope,
   hasExistingDraw = false,
   busy = false,
   onCancel,
@@ -65,16 +69,19 @@ export function CategoryForm({
   );
   const [rules, setRules] = useState<TennisRulesConfig>(initialBaseRules);
   const [useFinalRules, setUseFinalRules] = useState<boolean>(
-    Boolean(initialConfig?.finalRules)
+    Boolean(initialConfig?.finalRules ?? (mode === 'create' ? defaultFinalRules : undefined))
   );
   const [finalRulesScope, setFinalRulesScope] = useState<FinalRulesScope>(
-    initialConfig?.finalRulesScope ?? 'final_only'
+    initialConfig?.finalRulesScope ??
+      (mode === 'create' ? defaultFinalRulesScope : undefined) ??
+      'final_only'
   );
   const [finalRules, setFinalRules] = useState<TennisRulesConfig>(
-    initialConfig?.finalRules ?? {
-      scoringMode: initialBaseRules.scoringMode,
-      ...defaultFinalsPreset,
-    }
+    initialConfig?.finalRules ??
+      (mode === 'create' ? defaultFinalRules : undefined) ?? {
+        scoringMode: initialBaseRules.scoringMode,
+        ...defaultFinalsPreset,
+      }
   );
   const [poolCount, setPoolCount] = useState<number>(
     initialConfig?.poolCount && initialConfig.poolCount > 0
@@ -180,7 +187,7 @@ export function CategoryForm({
       {/* Regular Match Scoring Rules */}
       <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-800/30">
         <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-          Regular Match Scoring
+          Regular Match Scoring (Pool / R32–Quarterfinals)
         </div>
         <TennisRulesEditor value={rules} onChange={setRules} />
       </div>

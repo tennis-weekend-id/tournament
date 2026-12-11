@@ -43,6 +43,7 @@ vi.mock('../../lib/firebase', () => ({
 
 import {
   addTournamentOrganizer,
+  applyTournamentScoringDefaultsToCategories,
   commitCategoryDraw,
   completeMatch,
   deleteCategoryDraw,
@@ -603,9 +604,11 @@ describe('tournament and category editing service', () => {
         rules: {
           scoringMode: 'point',
           setsToWin: 1,
-          gamesPerSet: 8,
-          tiebreakAt: 7,
+          gamesPerSet: 6,
+          tiebreakEnabled: false,
+          tiebreakAt: 0,
           noAd: true,
+          deuceMode: 'golden_point',
           superTiebreakFinalSet: false,
         },
         finalRules,
@@ -698,5 +701,76 @@ describe('tournament and category editing service', () => {
     await expect(
       removeTournamentOrganizer('t1', 'u1', 'u1', ['u1', 'u2'])
     ).rejects.toThrow('Tournament owner cannot be removed.');
+  });
+
+  it('applies tournament scoring defaults and finals overrides across existing categories', async () => {
+    const batchMocks = {
+      set: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+      commit: vi.fn().mockResolvedValue(undefined),
+    };
+    firestoreMocks.writeBatch.mockReturnValue(batchMocks);
+    firestoreMocks.getDocs.mockResolvedValue({
+      docs: [{ ref: { id: 'c1' } }, { ref: { id: 'c2' } }],
+    });
+    firestoreMocks.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        id: 't1',
+        categorySummaries: [
+          { id: 'c1', name: 'Singles', scoringMode: 'point' },
+          { id: 'c2', name: 'Doubles', scoringMode: 'point' },
+        ],
+      }),
+    });
+
+    const baseRules = {
+      scoringMode: 'game' as const,
+      setsToWin: 1 as const,
+      gamesPerSet: 5 as const,
+      tiebreakEnabled: true,
+      tiebreakAt: 5,
+      tiebreakPoints: 5 as const,
+      noAd: false,
+      deuceMode: 'once' as const,
+      superTiebreakFinalSet: false,
+    };
+    const finalRules = {
+      ...baseRules,
+      scoringMode: 'point' as const,
+      setsToWin: 2 as const,
+      gamesPerSet: 6 as const,
+      tiebreakAt: 6,
+      tiebreakPoints: 7 as const,
+      superTiebreakFinalSet: true,
+    };
+
+    await applyTournamentScoringDefaultsToCategories(
+      't1',
+      baseRules,
+      finalRules,
+      'semis_and_final'
+    );
+
+    expect(batchMocks.update).toHaveBeenCalledTimes(3);
+    expect(batchMocks.update).toHaveBeenCalledWith(
+      { id: 'c1' },
+      expect.objectContaining({
+        'config.rules': baseRules,
+        'config.finalRules': finalRules,
+        'config.finalRulesScope': 'semis_and_final',
+      })
+    );
+    expect(batchMocks.update).toHaveBeenCalledWith(
+      { type: 'doc', path: ['tournaments', 't1'] },
+      expect.objectContaining({
+        categorySummaries: [
+          { id: 'c1', name: 'Singles', scoringMode: 'game' },
+          { id: 'c2', name: 'Doubles', scoringMode: 'game' },
+        ],
+      })
+    );
+    expect(batchMocks.commit).toHaveBeenCalledTimes(1);
   });
 });

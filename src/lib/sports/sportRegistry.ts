@@ -6,6 +6,11 @@ import type {
   SportId,
   TennisRulesConfig,
 } from '../../types/tournament';
+import {
+  getDeuceMode,
+  getTiebreakTargetPoints,
+  isTiebreakEnabled,
+} from '../tournament/tennisScoring';
 
 export interface SportDefinition {
   id: SportId;
@@ -75,50 +80,77 @@ export const TENNIS_RULE_PRESETS: Array<{
   rules: Omit<TennisRulesConfig, 'scoringMode'>;
 }> = [
   {
-    id: 'pro_set_8',
-    label: 'Pro Set (First to 8)',
-    description: '1 set to 8 games, 7-pt tiebreak at 7-7',
+    id: 'single_set_6',
+    label: 'Single Set (First to 6)',
+    description: '1 set to 6 games, 7-pt tiebreak at 6-6, unlimited deuce',
     rules: {
       setsToWin: 1,
-      gamesPerSet: 8,
-      tiebreakAt: 7,
+      gamesPerSet: 6,
+      tiebreakEnabled: true,
+      tiebreakAt: 6,
+      tiebreakPoints: 7,
       noAd: false,
+      deuceMode: 'unlimited',
       superTiebreakFinalSet: false,
     },
   },
   {
-    id: 'single_set_6',
-    label: 'Single Set (First to 6)',
-    description: '1 set to 6 games, 7-pt tiebreak at 6-6',
+    id: 'amateur_quick_6',
+    label: 'Amateur Quick 6 (1x Deuce, No TB)',
+    description: '1 set to 6 games (first to 6 wins), 1x deuce then golden point',
     rules: {
       setsToWin: 1,
       gamesPerSet: 6,
-      tiebreakAt: 6,
+      tiebreakEnabled: false,
+      tiebreakAt: 0,
+      tiebreakPoints: 7,
       noAd: false,
+      deuceMode: 'once',
+      superTiebreakFinalSet: false,
+    },
+  },
+  {
+    id: 'short_set_5',
+    label: 'Short Set (First to 5)',
+    description: '1 set to 5 games, 7-pt tiebreak at 5-5, 1x deuce',
+    rules: {
+      setsToWin: 1,
+      gamesPerSet: 5,
+      tiebreakEnabled: true,
+      tiebreakAt: 5,
+      tiebreakPoints: 7,
+      noAd: false,
+      deuceMode: 'once',
       superTiebreakFinalSet: false,
     },
   },
   {
     id: 'short_set_4',
     label: 'Fast4 Set (First to 4)',
-    description: '1 set to 4 games, No-Ad, tiebreak at 3-3',
+    description: '1 set to 4 games, Golden Point, 5-pt tiebreak at 3-3',
     rules: {
       setsToWin: 1,
       gamesPerSet: 4,
+      tiebreakEnabled: true,
       tiebreakAt: 3,
+      tiebreakPoints: 5,
       noAd: true,
+      deuceMode: 'golden_point',
       superTiebreakFinalSet: false,
     },
   },
   {
     id: 'best_of_3_super',
     label: 'Best of 3 + Match Tiebreak',
-    description: '2 sets to 6 games, 10-pt super tiebreak at 1-1',
+    description: '2 sets to 6 games, 7-pt tiebreak at 6-6, 10-pt super tiebreak at 1-1',
     rules: {
       setsToWin: 2,
       gamesPerSet: 6,
+      tiebreakEnabled: true,
       tiebreakAt: 6,
+      tiebreakPoints: 7,
       noAd: false,
+      deuceMode: 'unlimited',
       superTiebreakFinalSet: true,
     },
   },
@@ -129,22 +161,38 @@ export const TENNIS_RULE_PRESETS: Array<{
     rules: {
       setsToWin: 2,
       gamesPerSet: 6,
+      tiebreakEnabled: true,
       tiebreakAt: 6,
+      tiebreakPoints: 7,
       noAd: false,
+      deuceMode: 'unlimited',
       superTiebreakFinalSet: false,
     },
   },
 ];
 
 export function findMatchingRulePresetId(rules: TennisRulesConfig): string | null {
-  const matched = TENNIS_RULE_PRESETS.find(
-    (p) =>
-      p.rules.setsToWin === rules.setsToWin &&
-      p.rules.gamesPerSet === rules.gamesPerSet &&
-      p.rules.tiebreakAt === rules.tiebreakAt &&
-      p.rules.noAd === rules.noAd &&
-      p.rules.superTiebreakFinalSet === rules.superTiebreakFinalSet
-  );
+  const tbEnabled = isTiebreakEnabled(rules);
+  const deuceMode = getDeuceMode(rules);
+  const tbPoints = getTiebreakTargetPoints(rules);
+
+  const matched = TENNIS_RULE_PRESETS.find((p) => {
+    const pTbEnabled = p.rules.tiebreakEnabled ?? p.rules.tiebreakAt > 0;
+    const pDeuce = p.rules.deuceMode ?? (p.rules.noAd ? 'golden_point' : 'unlimited');
+    const pTbPoints = p.rules.tiebreakPoints ?? 7;
+
+    if (
+      p.rules.setsToWin !== rules.setsToWin ||
+      p.rules.gamesPerSet !== rules.gamesPerSet ||
+      pTbEnabled !== tbEnabled ||
+      pDeuce !== deuceMode ||
+      p.rules.superTiebreakFinalSet !== rules.superTiebreakFinalSet
+    ) {
+      return false;
+    }
+    if (!tbEnabled) return true;
+    return p.rules.tiebreakAt === rules.tiebreakAt && pTbPoints === tbPoints;
+  });
   return matched?.id ?? null;
 }
 
@@ -163,12 +211,22 @@ export function formatRulesSummary(rules: TennisRulesConfig): string {
         ? `Bo3 to ${rules.gamesPerSet} (10-pt STB)`
         : `Bo3 to ${rules.gamesPerSet}`;
 
+  const tbLabel = isTiebreakEnabled(rules)
+    ? `TB@${rules.tiebreakAt} (${getTiebreakTargetPoints(rules)}-pt)`
+    : `No TB (First to ${rules.gamesPerSet})`;
+
   if (rules.scoringMode === 'game') {
-    return `Quick Game · ${setsLabel} · TB@${rules.tiebreakAt}`;
+    return `Quick Game · ${setsLabel} · ${tbLabel}`;
   }
 
-  const deuceLabel = rules.noAd ? 'Golden Point' : 'Deuce';
-  return `${setsLabel} · TB@${rules.tiebreakAt} · ${deuceLabel}`;
+  const deuceMode = getDeuceMode(rules);
+  const deuceLabel =
+    deuceMode === 'golden_point'
+      ? 'Golden Point'
+      : deuceMode === 'once'
+        ? '1x Deuce'
+        : 'Deuce';
+  return `${setsLabel} · ${tbLabel} · ${deuceLabel}`;
 }
 
 export function isFinalsScopeMatch(

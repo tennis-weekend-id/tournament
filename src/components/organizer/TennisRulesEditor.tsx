@@ -3,7 +3,17 @@ import {
   formatRulesSummary,
   TENNIS_RULE_PRESETS,
 } from '../../lib/sports/sportRegistry';
-import type { ScoringMode, TennisRulesConfig } from '../../types/tournament';
+import {
+  getDeuceMode,
+  getTiebreakTargetPoints,
+  isTiebreakEnabled,
+} from '../../lib/tournament/tennisScoring';
+import type {
+  DeuceMode,
+  ScoringMode,
+  TennisRulesConfig,
+  TiebreakPoints,
+} from '../../types/tournament';
 
 interface TennisRulesEditorProps {
   value: TennisRulesConfig;
@@ -13,8 +23,9 @@ interface TennisRulesEditorProps {
   compact?: boolean;
 }
 
-function getTiebreakOptions(gamesPerSet: 4 | 6 | 8): number[] {
+function getTiebreakOptions(gamesPerSet: number): number[] {
   if (gamesPerSet === 4) return [3, 4];
+  if (gamesPerSet === 5) return [4, 5];
   if (gamesPerSet === 8) return [7, 8];
   return [5, 6];
 }
@@ -28,6 +39,9 @@ export function TennisRulesEditor({
 }: TennisRulesEditorProps) {
   const matchedPreset = findMatchingRulePresetId(value) ?? 'custom';
   const tiebreakOptions = getTiebreakOptions(value.gamesPerSet);
+  const deuceMode = getDeuceMode(value);
+  const tiebreakEnabled = isTiebreakEnabled(value);
+  const tiebreakPoints = getTiebreakTargetPoints(value);
 
   const handlePresetChange = (presetId: string) => {
     const preset = TENNIS_RULE_PRESETS.find((p) => p.id === presetId);
@@ -38,12 +52,12 @@ export function TennisRulesEditor({
     });
   };
 
-  const handleGamesPerSetChange = (gamesPerSet: 4 | 6 | 8) => {
-    const defaultTb = gamesPerSet === 6 ? 6 : gamesPerSet - 1;
+  const handleGamesPerSetChange = (gamesPerSet: 4 | 5 | 6) => {
+    const defaultTb = gamesPerSet === 4 ? 3 : gamesPerSet;
     onChange({
       ...value,
       gamesPerSet,
-      tiebreakAt: defaultTb,
+      tiebreakAt: tiebreakEnabled ? defaultTb : 0,
     });
   };
 
@@ -52,6 +66,27 @@ export function TennisRulesEditor({
       ...value,
       setsToWin,
       superTiebreakFinalSet: setsToWin === 2 ? value.superTiebreakFinalSet : false,
+    });
+  };
+
+  const handleDeuceModeChange = (nextMode: DeuceMode) => {
+    onChange({
+      ...value,
+      deuceMode: nextMode,
+      noAd: nextMode === 'golden_point',
+    });
+  };
+
+  const handleTiebreakToggle = (enabled: boolean) => {
+    const defaultTb = value.gamesPerSet === 4 ? 3 : value.gamesPerSet;
+    const nextTbAt = tiebreakOptions.includes(value.tiebreakAt)
+      ? value.tiebreakAt
+      : defaultTb;
+    onChange({
+      ...value,
+      tiebreakEnabled: enabled,
+      tiebreakAt: enabled ? nextTbAt : 0,
+      tiebreakPoints: (value.tiebreakPoints ?? 7) as TiebreakPoints,
     });
   };
 
@@ -91,43 +126,55 @@ export function TennisRulesEditor({
         </label>
       </div>
 
-      {/* Deuce vs Golden Point (No-Ad) */}
+      {/* Deuce Rule: Golden Point / 1x Deuce / Unlimited Deuce */}
       {value.scoringMode === 'point' && (
         <div className="space-y-1">
           <div className="text-[11px] font-semibold text-slate-500">
             At 40–40 (Deuce Rule)
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
-              aria-pressed={!value.noAd}
-              onClick={() => onChange({ ...value, noAd: false })}
-              className={`min-h-[38px] rounded-xl border px-2.5 text-xs font-bold transition ${
-                !value.noAd
-                  ? 'border-emerald-600 bg-emerald-600 text-white'
-                  : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-              }`}
-            >
-              Deuce (Advantage)
-            </button>
-            <button
-              type="button"
-              aria-pressed={value.noAd}
-              onClick={() => onChange({ ...value, noAd: true })}
-              className={`min-h-[38px] rounded-xl border px-2.5 text-xs font-bold transition ${
-                value.noAd
+              aria-pressed={deuceMode === 'golden_point'}
+              onClick={() => handleDeuceModeChange('golden_point')}
+              className={`min-h-[38px] rounded-xl border px-2 text-xs font-bold transition ${
+                deuceMode === 'golden_point'
                   ? 'border-amber-500 bg-amber-500 text-white'
                   : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
               }`}
             >
-              Golden Point (No-Ad)
+              Golden Point
+            </button>
+            <button
+              type="button"
+              aria-pressed={deuceMode === 'once'}
+              onClick={() => handleDeuceModeChange('once')}
+              className={`min-h-[38px] rounded-xl border px-2 text-xs font-bold transition ${
+                deuceMode === 'once'
+                  ? 'border-sky-600 bg-sky-600 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+            >
+              1x Deuce
+            </button>
+            <button
+              type="button"
+              aria-pressed={deuceMode === 'unlimited'}
+              onClick={() => handleDeuceModeChange('unlimited')}
+              className={`min-h-[38px] rounded-xl border px-2 text-xs font-bold transition ${
+                deuceMode === 'unlimited'
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+            >
+              Unlimited Deuce
             </button>
           </div>
         </div>
       )}
 
-      {/* Adjustable Sets / Games / Tiebreak */}
-      <div className="grid grid-cols-3 gap-2">
+      {/* Adjustable Sets / Games */}
+      <div className="grid grid-cols-2 gap-2">
         <label className="space-y-1 text-[11px] font-semibold text-slate-500">
           <span>Sets</span>
           <select
@@ -147,36 +194,96 @@ export function TennisRulesEditor({
           <select
             value={value.gamesPerSet}
             onChange={(e) =>
-              handleGamesPerSetChange(Number(e.target.value) as 4 | 6 | 8)
+              handleGamesPerSetChange(Number(e.target.value) as 4 | 5 | 6)
             }
             className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           >
             <option value={4}>4 Games</option>
+            <option value={5}>5 Games</option>
             <option value={6}>6 Games</option>
-            <option value={8}>8 Games</option>
           </select>
         </label>
+      </div>
 
-        <label className="space-y-1 text-[11px] font-semibold text-slate-500">
-          <span>Tiebreak at</span>
-          <select
-            value={
-              tiebreakOptions.includes(value.tiebreakAt)
-                ? value.tiebreakAt
-                : tiebreakOptions[0]
-            }
-            onChange={(e) =>
-              onChange({ ...value, tiebreakAt: Number(e.target.value) })
-            }
-            className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+      {/* Tiebreak Toggle & Options */}
+      <div className="space-y-2">
+        <div className="text-[11px] font-semibold text-slate-500">
+          Set Tiebreak
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            aria-pressed={tiebreakEnabled}
+            onClick={() => handleTiebreakToggle(true)}
+            className={`min-h-[38px] rounded-xl border px-2 text-xs font-bold transition ${
+              tiebreakEnabled
+                ? 'border-emerald-600 bg-emerald-600 text-white'
+                : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+            }`}
           >
-            {tiebreakOptions.map((tb) => (
-              <option key={tb} value={tb}>
-                {tb}–{tb}
-              </option>
-            ))}
-          </select>
-        </label>
+            Tiebreak (Win by 2)
+          </button>
+          <button
+            type="button"
+            aria-pressed={!tiebreakEnabled}
+            onClick={() => handleTiebreakToggle(false)}
+            className={`min-h-[38px] rounded-xl border px-2 text-xs font-bold transition ${
+              !tiebreakEnabled
+                ? 'border-slate-900 bg-slate-900 text-white dark:border-emerald-500 dark:bg-emerald-700'
+                : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+            }`}
+          >
+            No Tiebreak (First to {value.gamesPerSet})
+          </button>
+        </div>
+
+        {tiebreakEnabled ? (
+          <div className="grid grid-cols-2 gap-2">
+            <label className="space-y-1 text-[11px] font-semibold text-slate-500">
+              <span>Tiebreak at</span>
+              <select
+                value={
+                  tiebreakOptions.includes(value.tiebreakAt)
+                    ? value.tiebreakAt
+                    : tiebreakOptions[0]
+                }
+                onChange={(e) =>
+                  onChange({ ...value, tiebreakAt: Number(e.target.value) })
+                }
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              >
+                {tiebreakOptions.map((tb) => (
+                  <option key={tb} value={tb}>
+                    {tb}–{tb}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1 text-[11px] font-semibold text-slate-500">
+              <span>Tiebreak to</span>
+              <select
+                value={tiebreakPoints}
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    tiebreakPoints: Number(e.target.value) as TiebreakPoints,
+                  })
+                }
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              >
+                <option value={5}>5 pts (win by 2)</option>
+                <option value={7}>7 pts (win by 2)</option>
+                <option value={10}>10 pts (win by 2)</option>
+              </select>
+            </label>
+          </div>
+        ) : (
+          <div className="rounded-xl bg-slate-100/80 px-2.5 py-1.5 text-[11px] text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">
+            First player/team to reach {value.gamesPerSet} games wins immediately (e.g.{' '}
+            {value.gamesPerSet}–{value.gamesPerSet - 1}).
+          </div>
+        )}
       </div>
 
       {value.setsToWin === 2 && (

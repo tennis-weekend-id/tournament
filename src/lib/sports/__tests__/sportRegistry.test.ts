@@ -8,9 +8,12 @@ import type { CategoryDoc, CompactMatch, TennisRulesConfig } from '../../../type
 const regularRules: TennisRulesConfig = {
   scoringMode: 'point',
   setsToWin: 1,
-  gamesPerSet: 8,
-  tiebreakAt: 7,
+  gamesPerSet: 5,
+  tiebreakEnabled: true,
+  tiebreakAt: 5,
+  tiebreakPoints: 7,
   noAd: true,
+  deuceMode: 'golden_point',
   superTiebreakFinalSet: false,
 };
 
@@ -18,8 +21,11 @@ const finalRules: TennisRulesConfig = {
   scoringMode: 'point',
   setsToWin: 2,
   gamesPerSet: 6,
+  tiebreakEnabled: true,
   tiebreakAt: 6,
+  tiebreakPoints: 7,
   noAd: false,
+  deuceMode: 'unlimited',
   superTiebreakFinalSet: true,
 };
 
@@ -80,11 +86,23 @@ describe('sportRegistry rules resolution & formatting', () => {
     });
   });
 
-  it('formats concise rule summaries for Deuce, Golden Point, Super Tiebreak, and Quick Game', () => {
-    expect(formatRulesSummary(regularRules)).toBe('1 Set to 8 · TB@7 · Golden Point');
-    expect(formatRulesSummary(finalRules)).toBe('Bo3 to 6 (10-pt STB) · TB@6 · Deuce');
+  it('formats concise rule summaries for Deuce, 1x Deuce, Golden Point, No TB, Super Tiebreak, and Quick Game', () => {
+    expect(formatRulesSummary(regularRules)).toBe('1 Set to 5 · TB@5 (7-pt) · Golden Point');
+    expect(formatRulesSummary(finalRules)).toBe('Bo3 to 6 (10-pt STB) · TB@6 (7-pt) · Deuce');
+    expect(
+      formatRulesSummary({
+        scoringMode: 'point',
+        setsToWin: 1,
+        gamesPerSet: 6,
+        tiebreakEnabled: false,
+        tiebreakAt: 0,
+        noAd: false,
+        deuceMode: 'once',
+        superTiebreakFinalSet: false,
+      })
+    ).toBe('1 Set to 6 · No TB (First to 6) · 1x Deuce');
     expect(
       formatRulesSummary({ ...regularRules, scoringMode: 'game', gamesPerSet: 6, tiebreakAt: 6 })
-    ).toBe('Quick Game · 1 Set to 6 · TB@6');
+    ).toBe('Quick Game · 1 Set to 6 · TB@6 (7-pt)');
   });
 });
